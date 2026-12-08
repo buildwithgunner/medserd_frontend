@@ -1,0 +1,598 @@
+import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { api } from '../../services/api.js'
+import { useAuth } from '../../context/AuthContext.jsx'
+import Toast from '../../components/common/Toast.jsx'
+
+// Tabs
+import DashboardTab from './tabs/DashboardTab.jsx'
+import BookVisitTab from './tabs/BookVisitTab.jsx'
+import BookingsTab from './tabs/BookingsTab.jsx'
+import FindProfessionalsTab from './tabs/FindProfessionalsTab.jsx'
+import RecordsTab from './tabs/RecordsTab.jsx'
+import NotificationsTab from './tabs/NotificationsTab.jsx'
+import ProfileTab from './tabs/ProfileTab.jsx'
+
+const getList = (response) => {
+  if (Array.isArray(response?.data)) return response.data
+  if (Array.isArray(response?.data?.data)) return response.data.data
+  return []
+}
+
+export default function PatientDashboard({
+  currentUser: propUser,
+  showToast: propShowToast,
+  onSectionChange,
+}) {
+  const { user: authUser, logout } = useAuth()
+  const navigate = useNavigate()
+  const user = propUser || authUser
+
+  // Restore last active tab + filter from sessionStorage
+  const [tab, setTab] = useState(() => {
+    return sessionStorage.getItem('patient_active_tab') || 'dashboard'
+  })
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [toast, setToast] = useState(null)
+
+  // Data
+  const [dashboard, setDashboard] = useState(null)
+  const [bookings, setBookings] = useState([])
+  const [consultations, setConsultations] = useState([])
+  const [notifications, setNotifications] = useState([])
+  const [professionals, setProfessionals] = useState([])
+  const [services, setServices] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+
+  // Filters & forms
+  const [bookingFilter, setBookingFilter] = useState(() => {
+    return sessionStorage.getItem('patient_booking_filter') || 'all'
+  })
+  const [profileForm, setProfileForm] = useState({
+    name: user?.name || '',
+    phone: user?.phone || '',
+    address: user?.address || '',
+  })
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileErrors, setProfileErrors] = useState({})
+
+  const [bookingForm, setBookingForm] = useState({
+    professional_id: '',
+    service_id: '',
+    scheduled_at: '',
+    patient_name: user?.name || '',
+    patient_email: user?.email || '',
+    patient_phone: user?.phone || '',
+    address: user?.address || '',
+    concern_description: '',
+  })
+  const [bookingErrors, setBookingErrors] = useState({})
+  const [submittingBooking, setSubmittingBooking] = useState(false)
+  const [bookingSuccess, setBookingSuccess] = useState(null)
+
+  const [profSearch, setProfSearch] = useState('')
+  const [profSpec, setProfSpec] = useState('')
+
+  // Persist tab + filter
+  useEffect(() => {
+    sessionStorage.setItem('patient_active_tab', tab)
+  }, [tab])
+
+  useEffect(() => {
+    sessionStorage.setItem('patient_booking_filter', bookingFilter)
+  }, [bookingFilter])
+
+  useEffect(() => {
+    if (user) {
+      setProfileForm({
+        name: user.name || '',
+        phone: user.phone || '',
+        address: user.address || '',
+      })
+      setBookingForm((prev) => ({
+        ...prev,
+        patient_name: prev.patient_name || user.name || '',
+        patient_email: prev.patient_email || user.email || '',
+        patient_phone: prev.patient_phone || user.phone || '',
+        address: prev.address || user.address || '',
+      }))
+    }
+  }, [user])
+
+  const triggerToast = useCallback(
+    (message, type = 'success') => {
+      if (propShowToast) propShowToast(message, type)
+      setToast({ message, type })
+      setTimeout(() => setToast(null), 3500)
+    },
+    [propShowToast]
+  )
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [dashRes, bRes, cRes, nRes, pRes, sRes] = await Promise.all([
+        api.patient.dashboard().catch(() => null),
+        api.bookings.list().catch(() => ({ data: [] })),
+        api.consultations.list().catch(() => ({ data: [] })),
+        api.notifications.list().catch(() => ({ data: [] })),
+        api.professionals.list({ available: true }).catch(() => ({ data: [] })),
+        api.services.list().catch(() => ({ data: [] })),
+      ])
+
+      if (dashRes?.data) setDashboard(dashRes.data)
+      setBookings(getList(bRes))
+      setConsultations(getList(cRes))
+      setNotifications(getList(nRes))
+      setProfessionals(getList(pRes))
+      setServices(getList(sRes))
+    } catch (e) {
+      setError(e.message || 'Unable to load dashboard data.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadDashboard()
+  }, [loadDashboard])
+
+  // Payment
+  const handlePayEscrow = useCallback(
+    async (bookingId) => {
+      try {
+        const res = await api.payment.initializeEscrow({ booking_id: bookingId })
+        const checkoutUrl = res?.data?.authorization_url || res?.authorization_url
+        if (checkoutUrl) {
+          window.location.href = checkoutUrl
+        } else {
+          triggerToast('Could not get payment link. Please try again.', 'error')
+        }
+      } catch (err) {
+        triggerToast(err.message || 'Could not initialize payment.', 'error')
+      }
+    },
+    [triggerToast]
+  )
+
+  const handleCancelBooking = useCallback(
+    async (id) => {
+      if (!window.confirm('Are you sure you want to cancel this home visit request?')) return
+      try {
+        await api.patient.cancelBooking(id)
+        triggerToast('Booking cancelled successfully.')
+        await loadDashboard()
+      } catch (e) {
+        triggerToast(e.message || 'Failed to cancel booking.', 'error')
+      }
+    },
+    [loadDashboard, triggerToast]
+  )
+
+  const handleSaveProfile = useCallback(
+    async (e) => {
+      e.preventDefault()
+      setSavingProfile(true)
+      setProfileErrors({})
+      try {
+        await api.patient.updateProfile(profileForm)
+        triggerToast('Profile updated successfully!')
+      } catch (err) {
+        if (err.errors) setProfileErrors(err.errors)
+        else triggerToast(err.message || 'Could not save profile.', 'error')
+      } finally {
+        setSavingProfile(false)
+      }
+    },
+    [profileForm, triggerToast]
+  )
+
+  const handleBookingSubmit = useCallback(
+    async (e) => {
+      e.preventDefault()
+      if (submittingBooking) return
+
+      setSubmittingBooking(true)
+      setBookingErrors({})
+      setBookingSuccess(null)
+      try {
+        const res = await api.bookings.create(bookingForm)
+        setBookingSuccess(res.data || res)
+        triggerToast('Home visit request submitted successfully!')
+        await loadDashboard()
+      } catch (err) {
+        if (err.errors) setBookingErrors(err.errors)
+        else
+          triggerToast(err.message || 'Visit request could not be processed.', 'error')
+      } finally {
+        setSubmittingBooking(false)
+      }
+    },
+    [bookingForm, loadDashboard, triggerToast, submittingBooking]
+  )
+
+  const handleMarkAllRead = useCallback(async () => {
+    try {
+      await api.notifications.markAllRead()
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
+      triggerToast('All notifications marked as read.')
+    } catch (e) {
+      triggerToast(e.message || 'Could not mark notifications as read.', 'error')
+    }
+  }, [triggerToast])
+
+  const handleMarkSingleRead = useCallback(async (id) => {
+    try {
+      await api.notifications.markRead(id)
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
+      )
+    } catch {
+      // silent
+    }
+  }, [])
+
+  const handleBackToHome = useCallback(() => {
+    if (onSectionChange) onSectionChange('landing')
+    else navigate('/')
+  }, [onSectionChange, navigate])
+
+  // Derived
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.is_read).length,
+    [notifications]
+  )
+
+  const filteredBookings = useMemo(
+    () =>
+      bookingFilter === 'all'
+        ? bookings
+        : bookings.filter((b) => b.status === bookingFilter),
+    [bookings, bookingFilter]
+  )
+
+  const upcomingBookings = useMemo(
+    () =>
+      dashboard?.upcoming_bookings ||
+      bookings.filter((b) => ['pending', 'confirmed'].includes(b.status)),
+    [dashboard, bookings]
+  )
+
+  const uniqueSpecs = useMemo(
+    () => [...new Set(professionals.map((p) => p.specialization).filter(Boolean))],
+    [professionals]
+  )
+
+  const filteredProfessionals = useMemo(() => {
+    const q = profSearch.toLowerCase()
+    return professionals.filter((p) => {
+      const matchesQuery =
+        !q ||
+        p.name?.toLowerCase().includes(q) ||
+        p.specialization?.toLowerCase().includes(q)
+      const matchesSpec =
+        !profSpec || p.specialization?.toLowerCase() === profSpec.toLowerCase()
+      return matchesQuery && matchesSpec
+    })
+  }, [professionals, profSearch, profSpec])
+
+  const navItems = useMemo(
+    () => [
+      { id: 'dashboard', label: 'Dashboard', icon: '🏠' },
+      { id: 'book', label: 'Request Visit', icon: '📅' },
+      { id: 'bookings', label: 'My Bookings', icon: '📋', count: bookings.length },
+      { id: 'find', label: 'Find Professionals', icon: '🔍' },
+      { id: 'records', label: 'Medical Records', icon: '📄', count: consultations.length },
+      { id: 'notifications', label: 'Notifications', icon: '🔔', count: unreadCount },
+      { id: 'profile', label: 'Profile', icon: '👤' },
+    ],
+    [bookings.length, consultations.length, unreadCount]
+  )
+
+  return (
+    <div className="min-h-screen bg-cw-page flex flex-col lg:flex-row font-sans text-cw-body antialiased">
+      <Toast toast={toast} onClose={() => setToast(null)} />
+
+      {/* Mobile header */}
+      <div className="lg:hidden sticky top-0 z-40 bg-white border-b border-cw-border px-4 py-3.5 flex items-center justify-between shadow-xs">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-cw-primary flex items-center justify-center text-white font-bold text-sm">
+            ✦
+          </div>
+          <div>
+            <h2 className="text-sm font-extrabold text-cw-heading leading-none">CareWell</h2>
+            <span className="text-[10px] uppercase font-bold text-cw-primary tracking-wider">
+              Patient Portal
+            </span>
+          </div>
+        </div>
+        <button
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          className="p-2 rounded-xl border border-cw-border text-cw-heading hover:bg-cw-bg-soft transition"
+        >
+          ☰
+        </button>
+      </div>
+
+      {/* Mobile drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 lg:hidden backdrop-blur-xs flex"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            className="w-72 bg-white h-full flex flex-col justify-between p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-6">
+              <div className="flex items-center justify-between pb-4 border-b border-cw-border">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-cw-primary flex items-center justify-center text-white font-bold">
+                    ✦
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-cw-heading text-sm">CareWell Health</h3>
+                    <p className="text-[10px] text-cw-muted">Patient Dashboard</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-7 h-7 rounded-full bg-cw-bg-soft flex items-center justify-center"
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-cw-bg-soft border border-cw-border flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-cw-primary-light text-cw-dark-green font-extrabold text-sm flex items-center justify-center">
+                  {user?.name?.[0]?.toUpperCase() || 'P'}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-cw-heading truncate">
+                    {user?.name || 'Patient'}
+                  </div>
+                  <div className="text-[10px] text-cw-muted truncate">{user?.email}</div>
+                </div>
+              </div>
+
+              <nav className="space-y-1">
+                {navItems.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setTab(item.id)
+                      setMobileMenuOpen(false)
+                    }}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition ${
+                      tab === item.id
+                        ? 'bg-cw-primary text-white'
+                        : 'text-cw-heading hover:bg-cw-bg-soft'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span>{item.icon}</span>
+                      <span>{item.label}</span>
+                    </div>
+                    {item.count > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/20">
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </nav>
+            </div>
+
+            <div className="pt-4 border-t border-cw-border space-y-2">
+              <button
+                onClick={handleBackToHome}
+                className="w-full py-2.5 rounded-xl border border-cw-border text-xs font-bold text-cw-heading hover:bg-cw-bg-soft"
+              >
+                ← Back to Home
+              </button>
+              <button
+                onClick={logout}
+                className="w-full py-2.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col justify-between bg-white border-r border-cw-border h-screen sticky top-0 p-5">
+        <div className="space-y-6">
+          <button
+            onClick={handleBackToHome}
+            className="flex items-center gap-3 text-left w-full group"
+          >
+            <div className="w-10 h-10 rounded-xl bg-cw-primary flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition">
+              ✦
+            </div>
+            <div>
+              <span className="text-base font-extrabold text-cw-heading">
+                Care<span className="text-cw-primary">Well</span>
+              </span>
+              <div className="text-[10px] uppercase font-bold tracking-wider text-cw-primary">
+                Patient Portal
+              </div>
+            </div>
+          </button>
+
+          <div className="p-3.5 rounded-2xl bg-cw-bg-page border border-cw-border flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-cw-primary-light text-cw-dark-green font-extrabold text-sm flex items-center justify-center">
+              {user?.name?.[0]?.toUpperCase() || 'P'}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-cw-heading truncate">
+                {user?.name || 'Patient'}
+              </div>
+              <div className="text-[11px] text-cw-muted truncate capitalize">
+                {user?.role || 'Patient'} Account
+              </div>
+            </div>
+          </div>
+
+          <nav className="space-y-1">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition ${
+                  tab === item.id
+                    ? 'bg-cw-primary text-white shadow-sm'
+                    : 'text-cw-heading hover:bg-cw-bg-soft'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <span>{item.icon}</span>
+                  <span>{item.label}</span>
+                </div>
+                {item.count > 0 && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] ${
+                      tab === item.id
+                        ? 'bg-white/20'
+                        : 'bg-cw-primary-light text-cw-dark-green'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="pt-4 border-t border-cw-border space-y-2">
+          <button
+            onClick={handleBackToHome}
+            className="w-full flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-cw-muted hover:text-cw-heading hover:bg-cw-bg-soft"
+          >
+            ← Return to Homepage
+          </button>
+          <button
+            onClick={logout}
+            className="w-full flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50"
+          >
+            ⎋ Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-10 max-w-7xl">
+        {loading && (
+          <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-slate-500">
+            <div className="h-10 w-10 animate-spin rounded-full border-4 border-emerald-200 border-t-emerald-600" />
+            <p className="text-sm font-semibold">Loading your dashboard…</p>
+          </div>
+        )}
+
+        {error && !loading && (
+          <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-between gap-3 text-sm text-red-800">
+            <span>⚠️ {error}</span>
+            <button
+              onClick={loadDashboard}
+              className="px-4 py-1.5 rounded-full text-xs font-bold bg-white border border-red-300 hover:bg-red-100"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && (
+          <>
+            {tab === 'dashboard' && (
+              <DashboardTab
+                user={user}
+                dashboard={dashboard}
+                bookings={bookings}
+                consultations={consultations}
+                notifications={notifications}
+                unreadCount={unreadCount}
+                upcomingBookings={upcomingBookings}
+                onTabChange={setTab}
+                onCancelBooking={handleCancelBooking}
+                onMarkRead={handleMarkSingleRead}
+                onPayEscrow={handlePayEscrow}
+              />
+            )}
+
+            {tab === 'book' && (
+              <BookVisitTab
+                professionals={professionals}
+                services={services}
+                bookingForm={bookingForm}
+                setBookingForm={setBookingForm}
+                bookingErrors={bookingErrors}
+                submitting={submittingBooking}
+                bookingSuccess={bookingSuccess}
+                onSubmit={handleBookingSubmit}
+                onResetSuccess={() => setBookingSuccess(null)}
+                onGoToBookings={() => {
+                  setBookingSuccess(null)
+                  setTab('bookings')
+                }}
+              />
+            )}
+
+            {tab === 'bookings' && (
+              <BookingsTab
+                filteredBookings={filteredBookings}
+                bookingFilter={bookingFilter}
+                setBookingFilter={setBookingFilter}
+                onCancelBooking={handleCancelBooking}
+                onNewRequest={() => setTab('book')}
+                onPayEscrow={handlePayEscrow}
+              />
+            )}
+
+            {tab === 'find' && (
+              <FindProfessionalsTab
+                filteredProfessionals={filteredProfessionals}
+                uniqueSpecs={uniqueSpecs}
+                profSearch={profSearch}
+                setProfSearch={setProfSearch}
+                profSpec={profSpec}
+                setProfSpec={setProfSpec}
+                onBook={(id) => {
+                  setBookingForm((prev) => ({
+                    ...prev,
+                    professional_id: String(id),
+                  }))
+                  setTab('book')
+                }}
+              />
+            )}
+
+            {tab === 'records' && <RecordsTab consultations={consultations} />}
+
+            {tab === 'notifications' && (
+              <NotificationsTab
+                notifications={notifications}
+                onMarkAllRead={handleMarkAllRead}
+                onMarkSingleRead={handleMarkSingleRead}
+              />
+            )}
+
+            {tab === 'profile' && (
+              <ProfileTab
+                user={user}
+                profileForm={profileForm}
+                setProfileForm={setProfileForm}
+                profileErrors={profileErrors}
+                saving={savingProfile}
+                onSubmit={handleSaveProfile}
+              />
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  )
+}
