@@ -1,3 +1,15 @@
+import { useState } from 'react'
+
+const DEFAULT_API_BASE =
+  import.meta.env.VITE_API_URL || 'https://medserd.com/api/v1'
+
+function resolveUploadUrl(value, apiBase = DEFAULT_API_BASE) {
+  if (!value) return null
+  if (/^https?:\/\//i.test(value)) return value
+  const origin = apiBase.replace(/\/api\/v1\/?$/, '')
+  return `${origin}/uploads/${String(value).replace(/^\/+/, '')}`
+}
+
 export default function ProfileTab({
   user,
   profileForm,
@@ -5,7 +17,76 @@ export default function ProfileTab({
   profileErrors,
   saving,
   onSubmit,
+  onAvatarUpdated,
+  apiBase = DEFAULT_API_BASE,
+  token,
 }) {
+  const [avatarPreview, setAvatarPreview] = useState(null)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
+  const [avatarSuccess, setAvatarSuccess] = useState('')
+
+  const authToken =
+    token ||
+    localStorage.getItem('token') ||
+    localStorage.getItem('auth_token') ||
+    ''
+
+  const currentAvatarSrc =
+    avatarPreview ||
+    user?.avatar_full_url ||
+    resolveUploadUrl(user?.avatar_url, apiBase)
+
+  const handleAvatarChange = async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setAvatarError('')
+    setAvatarSuccess('')
+
+    const localPreviewUrl = URL.createObjectURL(file)
+    setAvatarPreview(localPreviewUrl)
+    setUploadingAvatar(true)
+
+    try {
+      const formData = new FormData()
+      formData.append('avatar', file)
+
+      const res = await fetch(`${apiBase}/patient/avatar`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: formData,
+      })
+
+      const data = await res.json().catch(() => ({}))
+
+      if (!res.ok) {
+        const firstFieldError =
+          data?.errors?.avatar?.[0] || data?.message || 'Avatar upload failed.'
+        setAvatarError(firstFieldError)
+        setAvatarPreview(null)
+        return
+      }
+
+      const resolvedUrl =
+        data.avatar_full_url || resolveUploadUrl(data.avatar_url, apiBase)
+
+      setAvatarPreview(resolvedUrl)
+      setAvatarSuccess(data.message || 'Avatar updated.')
+      onAvatarUpdated?.(data)
+    } catch {
+      setAvatarError('Network error while uploading avatar.')
+      setAvatarPreview(null)
+    } finally {
+      URL.revokeObjectURL(localPreviewUrl)
+      setUploadingAvatar(false)
+      e.target.value = ''
+    }
+  }
+
   return (
     <div className="space-y-6 max-w-2xl">
       {/* Header */}
@@ -17,6 +98,47 @@ export default function ProfileTab({
           Update your contact details and default home address.
         </p>
       </header>
+
+      {/* Avatar Card */}
+      <div className="p-6 rounded-3xl bg-white border border-cw-border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          {currentAvatarSrc ? (
+            <img
+              src={currentAvatarSrc}
+              alt={user?.name || 'Patient avatar'}
+              className="h-16 w-16 rounded-full object-cover border border-cw-border shrink-0"
+            />
+          ) : (
+            <div className="h-16 w-16 rounded-full bg-cw-primary/10 text-cw-primary flex items-center justify-center text-lg font-extrabold shrink-0">
+              {user?.name?.[0]?.toUpperCase() || 'P'}
+            </div>
+          )}
+
+          <div>
+            <p className="text-sm font-bold text-cw-heading">Profile Photo</p>
+            <p className="text-xs text-cw-muted mt-0.5">
+              JPG, PNG, or WebP up to 2MB.
+            </p>
+            {avatarError && (
+              <p className="text-xs text-red-600 mt-1">{avatarError}</p>
+            )}
+            {avatarSuccess && !avatarError && (
+              <p className="text-xs text-emerald-700 mt-1">{avatarSuccess}</p>
+            )}
+          </div>
+        </div>
+
+        <label className="inline-flex items-center justify-center cursor-pointer px-4 py-2.5 rounded-full text-xs font-bold bg-cw-primary text-white hover:bg-cw-primary-hover transition disabled:opacity-60">
+          {uploadingAvatar ? 'Uploading…' : 'Upload Photo'}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={handleAvatarChange}
+            disabled={uploadingAvatar}
+            className="hidden"
+          />
+        </label>
+      </div>
 
       <form
         onSubmit={onSubmit}

@@ -1,3 +1,8 @@
+import { useState } from 'react'
+
+const DEFAULT_API_BASE =
+  import.meta.env.VITE_API_URL || 'https://medserd.com/api/v1'
+
 export default function ViewProfessionalModal({
   professional,
   loading,
@@ -5,8 +10,52 @@ export default function ViewProfessionalModal({
   onDelete,
   processingAction,
   secondaryButton,
+  apiBase = DEFAULT_API_BASE,
+  token,
 }) {
+  const [openingKyc, setOpeningKyc] = useState(false)
+  const [kycError, setKycError] = useState('')
+
   if (!professional && !loading) return null
+
+  const authToken =
+    token ||
+    localStorage.getItem('token') ||
+    localStorage.getItem('auth_token') ||
+    ''
+
+  const handleViewKyc = async () => {
+    if (!professional?.id) return
+    setKycError('')
+    setOpeningKyc(true)
+
+    try {
+      const res = await fetch(
+        `${apiBase}/admin/professionals/${professional.id}/kyc`,
+        {
+          method: 'GET',
+          headers: {
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
+        }
+      )
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}))
+        setKycError(errData?.message || 'Unable to load KYC document.')
+        return
+      }
+
+      const blob = await res.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      window.open(objectUrl, '_blank', 'noopener,noreferrer')
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+    } catch {
+      setKycError('Network error while loading KYC document.')
+    } finally {
+      setOpeningKyc(false)
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
@@ -62,6 +111,13 @@ export default function ViewProfessionalModal({
                   ? 'Available'
                   : 'Unavailable / Suspended'}
               </p>
+              <p>
+                <strong>KYC Status:</strong>{' '}
+                <span className="capitalize">
+                  {professional.kyc_status ||
+                    (professional.kyc_document_path ? 'pending' : 'unsubmitted')}
+                </span>
+              </p>
               {professional.rejection_reason && (
                 <p className="text-red-600">
                   <strong>Rejection:</strong> {professional.rejection_reason}
@@ -72,6 +128,24 @@ export default function ViewProfessionalModal({
                   <strong>Bio:</strong> {professional.bio}
                 </p>
               )}
+
+              <div className="pt-2">
+                <button
+                  type="button"
+                  disabled={openingKyc || !professional.kyc_document_path}
+                  onClick={handleViewKyc}
+                  className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {openingKyc
+                    ? 'Opening KYC Document…'
+                    : professional.kyc_document_path
+                      ? 'View KYC Document'
+                      : 'No KYC Document Uploaded'}
+                </button>
+                {kycError && (
+                  <p className="text-xs text-red-600 mt-1">{kycError}</p>
+                )}
+              </div>
             </div>
 
             <div className="mt-6 flex flex-wrap justify-end gap-2">
