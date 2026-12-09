@@ -1,6 +1,6 @@
 // API service layer — centralised fetch wrapper for CareWell HomeVisit Platform
 
-const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
+const API_BASE = import.meta.env.VITE_API_BASE || 'https://api.medserd.com/api/v1'
 
 function getToken() {
   return localStorage.getItem('cw_token')
@@ -24,7 +24,7 @@ async function request(path, options = {}) {
   } catch (err) {
     // If relative path fails, try fallback direct URL
     if (!path.startsWith('http') && !API_BASE.startsWith('http')) {
-      res = await fetch(`http://127.0.0.1:8000/api/v1${path}`, { ...options, headers })
+      res = await fetch(`${API_BASE}${path}`, { ...options, headers })
     } else {
       throw new Error(err.message || 'Network request failed. Is the backend server running?')
     }

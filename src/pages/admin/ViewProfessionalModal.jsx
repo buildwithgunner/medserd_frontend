@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 const DEFAULT_API_BASE =
-  import.meta.env.VITE_API_URL || 'https://medserd.com/api/v1'
+  import.meta.env.VITE_API_URL || 'https://api.medserd.com/api/v1'
 
 export default function ViewProfessionalModal({
   professional,

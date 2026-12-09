@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 const DEFAULT_API_BASE =
-  import.meta.env.VITE_API_URL || 'https://medserd.com/api/v1'
+  import.meta.env.VITE_API_URL || 'https://api.medserd.com/api/v1'
 
 function resolveUploadUrl(value, apiBase = DEFAULT_API_BASE) {
   if (!value) return null

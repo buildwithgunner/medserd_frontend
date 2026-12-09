@@ -5,7 +5,7 @@ const API_BASE =
     globalThis.process &&
     globalThis.process.env &&
     globalThis.process.env.VITE_API_BASE) ||
-  '/api/v1'
+  'https://api.medserd.com/api/v1'
 
 const PRIORITY_HUB_CITIES = {
   Nigeria: 'Abuja',

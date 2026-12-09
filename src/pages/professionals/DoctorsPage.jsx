@@ -4,7 +4,7 @@ import Navbar from '../../components/layout/Navbar.jsx'
 import Footer from '../../components/layout/Footer.jsx'
 import DemoMap from '../../DemoMap.jsx'
 
-const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
+const API_BASE = import.meta.env.VITE_API_BASE || 'https://api.medserd.com/api/v1'
 
 export default function DoctorsPage() {
   const [doctors, setDoctors] = useState([])

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import Navbar from '../components/layout/Navbar.jsx'
 import Footer from '../components/layout/Footer.jsx'
 
-const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
+const API_BASE = import.meta.env.VITE_API_BASE || 'https://api.medserd.com/api/v1'
 
 const fallbackServices = [
   { id: 1, title: 'General Home Consultation', desc: 'Comprehensive physical exam, acute diagnosis, chronic condition review, and electronic prescriptions issued in your home.', icon: '🩺', duration: '45–60 min' },
