@@ -11,6 +11,7 @@ import AboutPage from './pages/AboutPage.jsx'
 import ContactPage from './pages/ContactPage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
+import AuthCallbackPage from './pages/auth/AuthCallbackPage.jsx'
 import PatientDashboard from './pages/patient/PatientDashboard.jsx'
 import ProfessionalDashboard from './pages/professionals/ProfessionalDashboard.jsx'
 import AdminDashboard from './pages/admin/AdminDashboard.jsx'
@@ -43,6 +44,7 @@ function AppRoutes() {
       {/* Auth Pages — redirect to dashboard if already logged in */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
       {/* Protected Role Dashboards */}
       <Route
