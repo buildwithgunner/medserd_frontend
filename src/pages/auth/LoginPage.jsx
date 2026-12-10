@@ -47,6 +47,18 @@ export default function LoginPage() {
         replace: true,
       })
     } catch (err) {
+      if (err?.requiresVerification) {
+        const targetEmail = err?.email || email.trim()
+        if (targetEmail) {
+          sessionStorage.setItem('pending_otp_email', targetEmail)
+        }
+        navigate('/verify-otp', {
+          replace: true,
+          state: { email: targetEmail },
+        })
+        return
+      }
+
       setError(
         err?.message ||
           'Invalid email or password. Please verify your credentials.'
