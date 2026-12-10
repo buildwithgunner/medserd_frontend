@@ -15,6 +15,7 @@ import AuthCallbackPage from './pages/auth/AuthCallbackPage.jsx'
 import PatientDashboard from './pages/patient/PatientDashboard.jsx'
 import ProfessionalDashboard from './pages/professionals/ProfessionalDashboard.jsx'
 import AdminDashboard from './pages/admin/AdminDashboard.jsx'
+import PrivacyPage from './pages/PrivacyPage.jsx'
 
 function RequireAuth({ role, children }) {
   const { user, loading } = useAuth()
@@ -74,6 +75,7 @@ function AppRoutes() {
 
       {/* Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
     </Routes>
   )
 }
