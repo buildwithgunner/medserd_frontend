@@ -96,7 +96,7 @@ export default function LoginPage() {
                 </svg>
               </div>
               <span className="text-lg sm:text-xl font-extrabold text-cw-heading">
-                Care<span className="text-cw-primary">Well</span>
+                Med<span className="text-cw-primary">serd</span>
               </span>
             </Link>
 

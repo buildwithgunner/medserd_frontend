@@ -16,6 +16,7 @@ import PatientDashboard from './pages/patient/PatientDashboard.jsx'
 import ProfessionalDashboard from './pages/professionals/ProfessionalDashboard.jsx'
 import AdminDashboard from './pages/admin/AdminDashboard.jsx'
 import PrivacyPage from './pages/PrivacyPage.jsx'
+import VerifyOtpPage from './pages/auth/VerifyOtpPage.jsx'
 
 function RequireAuth({ role, children }) {
   const { user, loading } = useAuth()
@@ -41,11 +42,14 @@ function AppRoutes() {
       <Route path="/doctors" element={<DoctorsPage />} />
       <Route path="/about" element={<AboutPage />} />
       <Route path="/contact" element={<ContactPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
 
       {/* Auth Pages — redirect to dashboard if already logged in */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      <Route path="/auth/google/callback" element={<AuthCallbackPage />} />
+      <Route path="/verify-otp" element={<VerifyOtpPage />} />
 
       {/* Protected Role Dashboards */}
       <Route
@@ -75,7 +79,6 @@ function AppRoutes() {
 
       {/* Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
-      <Route path="/privacy" element={<PrivacyPage />} />
     </Routes>
   )
 }
