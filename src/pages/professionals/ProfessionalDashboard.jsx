@@ -552,7 +552,7 @@ export default function ProfessionalDashboard({
           </div>
           <div>
             <div className="text-sm font-bold text-slate-900">{user?.name || 'Doctor'}</div>
-            <div className="text-xs font-semibold text-emerald-600">CareWell Clinician</div>
+            <div className="text-xs font-semibold text-emerald-600">Medserd Clinician</div>
           </div>
         </div>
         <button
@@ -598,7 +598,7 @@ export default function ProfessionalDashboard({
           </div>
           <div className="min-w-0">
             <div className="truncate font-bold text-slate-900">{user?.name || 'Doctor'}</div>
-            <div className="text-xs font-semibold text-emerald-600">CareWell Clinician</div>
+            <div className="text-xs font-semibold text-emerald-600">Medserd Clinician</div>
           </div>
         </div>
         <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">

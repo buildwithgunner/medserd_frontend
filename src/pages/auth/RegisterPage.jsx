@@ -27,6 +27,38 @@ async function postAuth(path, body) {
   return data
 }
 
+const PROFESSION_OPTIONS = [
+  'General Physician',
+  'Family Physician',
+  'Registered Nurse',
+  'Nurse Practitioner',
+  'Midwife',
+  'Pediatrician',
+  'Geriatrician',
+  'Cardiologist',
+  'Pulmonologist',
+  'Endocrinologist',
+  'Neurologist',
+  'Psychiatrist',
+  'Clinical Psychologist',
+  'Physiotherapist',
+  'Occupational Therapist',
+  'Speech Therapist',
+  'Dietitian / Nutritionist',
+  'Pharmacist',
+  'Laboratory Scientist',
+  'Radiographer',
+  'Anesthetist',
+  'Emergency Medicine Physician',
+  'Dermatologist',
+  'Ophthalmologist',
+  'ENT Specialist',
+  'Orthopedic Surgeon',
+  'General Surgeon',
+  'Obstetrician & Gynaecologist',
+  'Other',
+]
+
 export default function RegisterPage() {
   const { user, setAuthSession } = useAuth()
   const navigate = useNavigate()
@@ -38,8 +70,14 @@ export default function RegisterPage() {
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [passwordConfirm, setPasswordConfirm] = useState('')
+
+  // Professional-only fields
   const [profession, setProfession] = useState('General Physician')
   const [specialization, setSpecialization] = useState('')
+  const [licenseNumber, setLicenseNumber] = useState('')
+  const [experienceYears, setExperienceYears] = useState('')
+  const [hourlyRate, setHourlyRate] = useState('')
+  const [bio, setBio] = useState('')
 
   const [otpCode, setOtpCode] = useState('')
   const [cooldown, setCooldown] = useState(60)
@@ -107,6 +145,12 @@ export default function RegisterPage() {
               phone: phone.trim() || undefined,
               profession: profession.trim(),
               specialization: specialization.trim() || profession,
+              license_number: licenseNumber.trim() || undefined,
+              experience_years: experienceYears
+                ? Number(experienceYears)
+                : undefined,
+              hourly_rate: hourlyRate ? Number(hourlyRate) : undefined,
+              bio: bio.trim() || undefined,
               role: 'professional',
             }
 
@@ -209,7 +253,7 @@ export default function RegisterPage() {
               </svg>
             </div>
             <span className="text-xl font-extrabold text-cw-heading">
-              Care<span className="text-cw-primary">Well</span>
+              Med<span className="text-cw-primary">serd</span>
             </span>
           </Link>
           <h2 className="text-2xl font-extrabold text-cw-heading tracking-tight">
@@ -218,7 +262,7 @@ export default function RegisterPage() {
           <p className="text-xs text-cw-muted">
             {step === 'otp'
               ? `Enter the 6-digit code sent to ${email}`
-              : 'Join CareWell Health to book home clinical visits'}
+              : 'Join Medserd Health to book or provide home clinical visits'}
           </p>
         </div>
 
@@ -410,34 +454,105 @@ export default function RegisterPage() {
                 />
               </div>
 
+              {/* ── Professional-only fields ── */}
               {role === 'professional' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
-                      Profession *
-                    </label>
-                    <select
-                      value={profession}
-                      onChange={(e) => setProfession(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-                    >
-                      <option value="General Physician">General Physician</option>
-                      <option value="Registered Nurse">Registered Nurse</option>
-                      <option value="Physiotherapist">Physiotherapist</option>
-                      <option value="Pediatrician">Pediatrician</option>
-                      <option value="Cardiologist">Cardiologist</option>
-                    </select>
+                <div className="space-y-4 rounded-2xl border border-emerald-100 bg-emerald-50/40 p-4">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                    Clinician Profile Details
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+                        Profession *
+                      </label>
+                      <select
+                        required
+                        value={profession}
+                        onChange={(e) => setProfession(e.target.value)}
+                        className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                      >
+                        {PROFESSION_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+                        Specialization / Focus Area
+                      </label>
+                      <input
+                        type="text"
+                        value={specialization}
+                        onChange={(e) => setSpecialization(e.target.value)}
+                        placeholder="e.g. Critical Care, Pediatrics, Wound Care"
+                        className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                      />
+                    </div>
                   </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+                        License / Registration Number *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={licenseNumber}
+                        onChange={(e) => setLicenseNumber(e.target.value)}
+                        placeholder="e.g. MDCN/RN/12345"
+                        className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+                        Years of Experience
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="60"
+                        value={experienceYears}
+                        onChange={(e) => setExperienceYears(e.target.value)}
+                        placeholder="e.g. 8"
+                        className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                      />
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
-                      Specialization
+                      Preferred Hourly Rate (₦)
                     </label>
                     <input
-                      type="text"
-                      value={specialization}
-                      onChange={(e) => setSpecialization(e.target.value)}
-                      placeholder="e.g. Critical Care Nursing"
+                      type="number"
+                      min="0"
+                      step="500"
+                      value={hourlyRate}
+                      onChange={(e) => setHourlyRate(e.target.value)}
+                      placeholder="e.g. 15000"
                       className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                    />
+                    <p className="mt-1 text-[11px] text-cw-muted">
+                      You can update this later in your profile.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+                      Short Bio / Introduction
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      placeholder="Briefly describe your experience, approach to care, and the types of home visits you offer…"
+                      className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20 resize-none"
                     />
                   </div>
                 </div>
