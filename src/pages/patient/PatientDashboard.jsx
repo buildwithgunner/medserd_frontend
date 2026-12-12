@@ -302,7 +302,7 @@ export default function PatientDashboard({
             ✦
           </div>
           <div>
-            <h2 className="text-sm font-extrabold text-cw-heading leading-none">CareWell</h2>
+            <h2 className="text-sm font-extrabold text-cw-heading leading-none">Medserd</h2>
             <span className="text-[10px] uppercase font-bold text-cw-primary tracking-wider">
               Patient Portal
             </span>
