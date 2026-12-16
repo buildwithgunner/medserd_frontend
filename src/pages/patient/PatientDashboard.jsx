@@ -19,6 +19,19 @@ const getList = (response) => {
   return []
 }
 
+const createInitialBookingForm = (user) => ({
+  professional_id: '',
+  service_id: '',
+  scheduled_at: '',
+  patient_name: user?.name || '',
+  patient_email: user?.email || '',
+  patient_phone: user?.phone || '',
+  address: user?.address || '',
+  latitude: null,
+  longitude: null,
+  concern_description: '',
+})
+
 export default function PatientDashboard({
   currentUser: propUser,
   showToast: propShowToast,
@@ -45,6 +58,10 @@ export default function PatientDashboard({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
+  // Paystack escrow payment state
+  const [payingBookingId, setPayingBookingId] = useState(null)
+  const [verifyingPayment, setVerifyingPayment] = useState(false)
+
   // Filters & forms
   const [bookingFilter, setBookingFilter] = useState(() => {
     return sessionStorage.getItem('patient_booking_filter') || 'all'
@@ -57,16 +74,7 @@ export default function PatientDashboard({
   const [savingProfile, setSavingProfile] = useState(false)
   const [profileErrors, setProfileErrors] = useState({})
 
-  const [bookingForm, setBookingForm] = useState({
-    professional_id: '',
-    service_id: '',
-    scheduled_at: '',
-    patient_name: user?.name || '',
-    patient_email: user?.email || '',
-    patient_phone: user?.phone || '',
-    address: user?.address || '',
-    concern_description: '',
-  })
+  const [bookingForm, setBookingForm] = useState(() => createInitialBookingForm(user))
   const [bookingErrors, setBookingErrors] = useState({})
   const [submittingBooking, setSubmittingBooking] = useState(false)
   const [bookingSuccess, setBookingSuccess] = useState(null)
@@ -139,9 +147,46 @@ export default function PatientDashboard({
     loadDashboard()
   }, [loadDashboard])
 
+  // Verify Paystack reference if redirected back to dashboard with ?reference=... or ?trxref=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const reference = params.get('reference') || params.get('trxref')
+    if (!reference) return
+
+    let active = true
+    ;(async () => {
+      setVerifyingPayment(true)
+      try {
+        await api.payment.verify({ reference })
+        if (!active) return
+        triggerToast('Payment verified! Your booking escrow payment is confirmed.')
+        setTab('bookings')
+        await loadDashboard()
+      } catch (err) {
+        if (!active) return
+        triggerToast(err.message || 'Could not verify Paystack payment.', 'error')
+      } finally {
+        if (active) {
+          setVerifyingPayment(false)
+          params.delete('reference')
+          params.delete('trxref')
+          const cleanQuery = params.toString()
+          const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`
+          window.history.replaceState({}, '', nextUrl)
+        }
+      }
+    })()
+
+    return () => {
+      active = false
+    }
+  }, [loadDashboard, triggerToast])
+
   // Payment
   const handlePayEscrow = useCallback(
     async (bookingId) => {
+      if (!bookingId || payingBookingId) return
+      setPayingBookingId(bookingId)
       try {
         const res = await api.payment.initializeEscrow({ booking_id: bookingId })
         const checkoutUrl = res?.data?.authorization_url || res?.authorization_url
@@ -149,12 +194,14 @@ export default function PatientDashboard({
           window.location.href = checkoutUrl
         } else {
           triggerToast('Could not get payment link. Please try again.', 'error')
+          setPayingBookingId(null)
         }
       } catch (err) {
         triggerToast(err.message || 'Could not initialize payment.', 'error')
+        setPayingBookingId(null)
       }
     },
-    [triggerToast]
+    [payingBookingId, triggerToast]
   )
 
   const handleCancelBooking = useCallback(
@@ -198,8 +245,25 @@ export default function PatientDashboard({
       setBookingErrors({})
       setBookingSuccess(null)
       try {
-        const res = await api.bookings.create(bookingForm)
+        const payload = {
+          ...bookingForm,
+          latitude:
+            bookingForm.latitude !== null && bookingForm.latitude !== ''
+              ? Number(bookingForm.latitude)
+              : null,
+          longitude:
+            bookingForm.longitude !== null && bookingForm.longitude !== ''
+              ? Number(bookingForm.longitude)
+              : null,
+        }
+        const res = await api.bookings.create(payload)
         setBookingSuccess(res.data || res)
+        setBookingForm((prev) => ({
+          ...createInitialBookingForm(user),
+          patient_name: prev.patient_name,
+          patient_email: prev.patient_email,
+          patient_phone: prev.patient_phone,
+        }))
         triggerToast('Home visit request submitted successfully!')
         await loadDashboard()
       } catch (err) {
@@ -210,7 +274,7 @@ export default function PatientDashboard({
         setSubmittingBooking(false)
       }
     },
-    [bookingForm, loadDashboard, triggerToast, submittingBooking]
+    [bookingForm, loadDashboard, triggerToast, submittingBooking, user]
   )
 
   const handleMarkAllRead = useCallback(async () => {
@@ -333,7 +397,7 @@ export default function PatientDashboard({
                     ✦
                   </div>
                   <div>
-                    <h3 className="font-extrabold text-cw-heading text-sm">CareWell Health</h3>
+                    <h3 className="font-extrabold text-cw-heading text-sm">Medserd</h3>
                     <p className="text-[10px] text-cw-muted">Patient Dashboard</p>
                   </div>
                 </div>
@@ -415,7 +479,7 @@ export default function PatientDashboard({
             </div>
             <div>
               <span className="text-base font-extrabold text-cw-heading">
-                Care<span className="text-cw-primary">Well</span>
+                Med<span className="text-cw-primary">serd</span>
               </span>
               <div className="text-[10px] uppercase font-bold tracking-wider text-cw-primary">
                 Patient Portal
@@ -486,6 +550,13 @@ export default function PatientDashboard({
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-10 max-w-7xl">
+        {verifyingPayment && (
+          <div className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-3 text-sm font-semibold text-emerald-900">
+            <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-300 border-t-emerald-700" />
+            <span>Verifying your Paystack payment with Medserd…</span>
+          </div>
+        )}
+
         {loading && (
           <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-slate-500">
             <div className="h-10 w-10 animate-spin rounded-full border-4 border-emerald-200 border-t-emerald-600" />
@@ -520,6 +591,7 @@ export default function PatientDashboard({
                 onCancelBooking={handleCancelBooking}
                 onMarkRead={handleMarkSingleRead}
                 onPayEscrow={handlePayEscrow}
+                payingBookingId={payingBookingId}
               />
             )}
 
@@ -538,6 +610,8 @@ export default function PatientDashboard({
                   setBookingSuccess(null)
                   setTab('bookings')
                 }}
+                onPayEscrow={handlePayEscrow}
+                payingBookingId={payingBookingId}
               />
             )}
 
@@ -549,6 +623,7 @@ export default function PatientDashboard({
                 onCancelBooking={handleCancelBooking}
                 onNewRequest={() => setTab('book')}
                 onPayEscrow={handlePayEscrow}
+                payingBookingId={payingBookingId}
               />
             )}
 

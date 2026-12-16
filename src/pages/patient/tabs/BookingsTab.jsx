@@ -85,7 +85,7 @@ function ChatModal({ bookingId, onClose }) {
             <h3 className="font-extrabold text-cw-heading text-sm">
               Secure Visit Consultation Chat
             </h3>
-            <p className="text-[11px] text-cw-muted">Protected by CareWell ChatShield 🛡️</p>
+            <p className="text-[11px] text-cw-muted">Protected by Medserd ChatShield 🛡️</p>
           </div>
           <button
             onClick={onClose}
@@ -99,7 +99,7 @@ function ChatModal({ bookingId, onClose }) {
           <span>⚠️</span>
           <span>
             Never share phone numbers or make off-platform payments. Your escrow is
-            protected only within CareWell.
+            protected only within Medserd.
           </span>
         </div>
 
@@ -173,6 +173,7 @@ export default function BookingsTab({
   onCancelBooking = () => {},
   onNewRequest = () => {},
   onPayEscrow = () => {},
+  payingBookingId = null,
 }) {
   const [activeChatBookingId, setActiveChatBookingId] = useState(null)
 
@@ -217,83 +218,93 @@ export default function BookingsTab({
         />
       ) : (
         <div className="space-y-4">
-          {filteredBookings.map((b) => (
-            <div
-              key={b.id}
-              className="p-5 bg-white rounded-2xl border border-cw-border flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-bold text-cw-heading text-sm">
-                    {b.service?.name || 'Home Visit Consultation'}
-                  </span>
-                  <StatusBadge status={b.status} />
-                </div>
+          {filteredBookings.map((b) => {
+            const isPaying = payingBookingId === b.id
+            const isPaid = b.payment_status === 'paid'
 
-                <p className="text-xs text-cw-muted mt-1">
-                  Scheduled for:{' '}
-                  <span className="font-semibold text-cw-heading">
-                    {b.scheduled_at
-                      ? new Date(b.scheduled_at).toLocaleString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })
-                      : 'N/A'}
-                  </span>
-                </p>
+            return (
+              <div
+                key={b.id}
+                className="p-5 bg-white rounded-2xl border border-cw-border flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-cw-heading text-sm">
+                      {b.service?.name || 'Home Visit Consultation'}
+                    </span>
+                    <StatusBadge status={b.status} />
+                    {isPaid && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Escrow Paid ✓
+                      </span>
+                    )}
+                  </div>
 
-                <div className="mt-1.5 flex items-center gap-3 text-xs flex-wrap">
-                  <span className="font-extrabold text-emerald-700 text-sm">
-                    Total: ₦
-                    {b.total_amount
-                      ? Number(b.total_amount).toLocaleString()
-                      : b.amount
-                      ? Number(b.amount).toLocaleString()
-                      : '15,000'}
-                  </span>
-                </div>
-
-                {b.professional && (
-                  <p className="text-xs text-cw-primary font-medium mt-0.5">
-                    Assigned: {b.professional.name} ({b.professional.specialization})
+                  <p className="text-xs text-cw-muted mt-1">
+                    Scheduled for:{' '}
+                    <span className="font-semibold text-cw-heading">
+                      {b.scheduled_at
+                        ? new Date(b.scheduled_at).toLocaleString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })
+                        : 'N/A'}
+                    </span>
                   </p>
-                )}
-              </div>
 
-              <div className="flex items-center gap-2 flex-wrap shrink-0">
-                <button
-                  onClick={() => setActiveChatBookingId(b.id)}
-                  className="px-3 py-2 rounded-xl bg-slate-100 text-cw-heading text-xs font-bold hover:bg-cw-primary hover:text-white"
-                >
-                  💬 Chat
-                </button>
+                  <div className="mt-1.5 flex items-center gap-3 text-xs flex-wrap">
+                    <span className="font-extrabold text-emerald-700 text-sm">
+                      Total: ₦
+                      {b.total_amount
+                        ? Number(b.total_amount).toLocaleString()
+                        : b.amount
+                        ? Number(b.amount).toLocaleString()
+                        : b.service?.base_price
+                        ? Number(b.service.base_price).toLocaleString()
+                        : '15,000'}
+                    </span>
+                  </div>
 
-                {(b.payment_status === 'unpaid' ||
-                  b.payment_status === 'pending' ||
-                  !b.payment_status) &&
-                  b.status !== 'cancelled' && (
+                  {b.professional && (
+                    <p className="text-xs text-cw-primary font-medium mt-0.5">
+                      Assigned: {b.professional.name} ({b.professional.specialization})
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <button
+                    onClick={() => setActiveChatBookingId(b.id)}
+                    className="px-3 py-2 rounded-xl bg-slate-100 text-cw-heading text-xs font-bold hover:bg-cw-primary hover:text-white"
+                  >
+                    💬 Chat
+                  </button>
+
+                  {!isPaid && b.status !== 'cancelled' && (
                     <button
                       onClick={() => onPayEscrow(b.id)}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700"
+                      disabled={isPaying}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 disabled:opacity-60"
                     >
-                      Pay Escrow 🔒
+                      {isPaying ? 'Redirecting…' : 'Pay Escrow 🔒'}
                     </button>
                   )}
 
-                {['pending', 'confirmed'].includes(b.status) && (
-                  <button
-                    onClick={() => onCancelBooking(b.id)}
-                    className="px-3 py-2 rounded-xl text-red-600 text-xs font-bold border border-red-200 hover:bg-red-50"
-                  >
-                    Cancel
-                  </button>
-                )}
+                  {['pending', 'confirmed'].includes(b.status) && (
+                    <button
+                      onClick={() => onCancelBooking(b.id)}
+                      className="px-3 py-2 rounded-xl text-red-600 text-xs font-bold border border-red-200 hover:bg-red-50"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
 

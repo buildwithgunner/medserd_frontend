@@ -8,7 +8,28 @@ export default function AdminSidebar({
   onNavigateHome,
   onLogout,
 }) {
-  const items = Array.isArray(navItems) ? navItems : []
+  const baseItems = Array.isArray(navItems) ? navItems : []
+  const hasKycItem = baseItems.some((item) => item?.id === 'kyc')
+  const items = hasKycItem
+    ? baseItems
+    : [
+        ...baseItems,
+        {
+          id: 'kyc',
+          label: 'KYC Accreditation',
+        },
+      ]
+
+  const renderBadge = (badge) => {
+    if (badge === undefined || badge === null || badge === 0 || badge === false) {
+      return null
+    }
+    return (
+      <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200/80">
+        {badge}
+      </span>
+    )
+  }
 
   return (
     <>
@@ -48,13 +69,14 @@ export default function AdminSidebar({
                   setTab(item.id)
                   setMobileMenuOpen(false)
                 }}
-                className={`rounded-xl px-4 py-3 text-left text-sm font-semibold transition ${
+                className={`flex items-center justify-between rounded-xl px-4 py-3 text-left text-sm font-semibold transition ${
                   tab === item.id
                     ? 'bg-emerald-50 text-emerald-800 shadow-sm'
                     : 'text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {renderBadge(item.badge)}
               </button>
             ))}
             <div className="my-2 border-t border-slate-100" />
@@ -108,13 +130,14 @@ export default function AdminSidebar({
               }`}
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full transition ${
+                className={`h-1.5 w-1.5 shrink-0 rounded-full transition ${
                   tab === item.id
                     ? 'bg-emerald-500'
                     : 'bg-transparent group-hover:bg-slate-300'
                 }`}
               />
               <span className="truncate">{item.label}</span>
+              {renderBadge(item.badge)}
             </button>
           ))}
         </nav>

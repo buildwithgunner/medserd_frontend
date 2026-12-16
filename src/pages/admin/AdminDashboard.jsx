@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../../services/api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { swal } from '../../utils/swal.js'
+import AdminDispatchMap from '../../components/AdminDispatchMap.jsx'
 
 import AdminSidebar from './AdminSidebar.jsx'
 import RejectProfessionalModal from './RejectProfessionalModal.jsx'
@@ -13,6 +14,7 @@ import ProfessionalsTab from './ProfessionalsTab.jsx'
 import BookingsTab from './BookingsTab.jsx'
 import PatientsTab from './PatientsTab.jsx'
 import ServicesTab from './ServicesTab.jsx'
+import AdminKycReviewTab from './AdminKycReviewTab.jsx'
 
 export default function AdminDashboard({ currentUser: propUser, onSectionChange }) {
   const { user: authUser, logout } = useAuth()
@@ -46,6 +48,8 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
   const [editingService, setEditingService] = useState(null)
   const [formData, setFormData] = useState({ base_price: '', duration_minutes: '' })
   const [saving, setSaving] = useState(false)
+
+  const token = localStorage.getItem('token')
 
   useEffect(() => {
     sessionStorage.setItem('admin_active_tab', tab)
@@ -266,6 +270,54 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
     }
   }
 
+  const handleSaveServiceArea = async (payload, zoneId) => {
+    try {
+      if (zoneId) {
+        if (!api.admin.updateServiceArea) {
+          throw new Error('Service area update endpoint is not wired in api.js yet.')
+        }
+        await api.admin.updateServiceArea(zoneId, payload)
+      } else {
+        if (!api.admin.createServiceArea) {
+          throw new Error('Service area create endpoint is not wired in api.js yet.')
+        }
+        await api.admin.createServiceArea(payload)
+      }
+      await swal.success('Saved!', 'Coverage zone has been updated.')
+      await loadAdminData()
+    } catch (err) {
+      await swal.error('Save failed', err?.message || 'Unable to save coverage zone.')
+      throw err
+    }
+  }
+
+  const handleDeleteServiceArea = async (zone) => {
+    if (!api.admin.deleteServiceArea) {
+      await swal.error(
+        'Not available',
+        'Service area delete endpoint is not wired in api.js yet.'
+      )
+      return
+    }
+
+    const confirmed = await swal.confirm(
+      `Remove ${zone.name}?`,
+      'This removes the coverage zone from active dispatch hubs.'
+    )
+    if (!confirmed) return
+
+    try {
+      await api.admin.deleteServiceArea(zone.id)
+      await swal.success('Removed', 'Coverage zone has been deleted.')
+      await loadAdminData()
+    } catch (err) {
+      await swal.error(
+        'Delete failed',
+        err?.message || 'Unable to remove coverage zone.'
+      )
+    }
+  }
+
   const handleNavigateHome = () => {
     if (onSectionChange) onSectionChange('landing')
     else navigate('/')
@@ -277,6 +329,9 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
   }
 
   const pendingApprovals = professionals.filter((p) => getStatus(p) === 'pending')
+  const pendingKycCount = professionals.filter(
+    (p) => p.verification_status === 'pending_review'
+  ).length
 
   const filteredProfessionals = professionals.filter((p) => {
     const status = getStatus(p)
@@ -294,6 +349,12 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
         pendingApprovals.length > 0 ? ` (${pendingApprovals.length})` : ''
       }`,
     },
+    {
+      id: 'kyc',
+      label: '🛡️ KYC Accreditation',
+      badge: pendingKycCount > 0 ? pendingKycCount : null,
+    },
+    { id: 'dispatch', label: '🗺️ Dispatch & Zones' },
     { id: 'bookings', label: '📋 All Home Visits' },
     { id: 'patients', label: '👥 Patients Directory' },
     { id: 'services', label: '🏥 Services & Zones' },
@@ -322,6 +383,7 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
         loading={loadingView}
         onClose={() => setViewProf(null)}
         onDelete={handleDeleteProfessional}
+        onKycUpdated={loadAdminData}
         processingAction={processingAction}
         secondaryButton={secondaryButton}
       />
@@ -391,7 +453,23 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
                   onSuspend={handleSuspend}
                   onReactivate={handleReactivate}
                   onDelete={handleDeleteProfessional}
+                  onKycUpdated={loadAdminData}
                   processingAction={processingAction}
+                />
+              )}
+
+              {tab === 'kyc' && (
+                <AdminKycReviewTab
+                  token={token}
+                  onReviewed={loadAdminData}
+                />
+              )}
+
+              {tab === 'dispatch' && (
+                <AdminDispatchMap
+                  professionals={professionals}
+                  bookings={bookings}
+                  serviceAreas={serviceAreas}
                 />
               )}
 
@@ -404,6 +482,8 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
                   services={services}
                   serviceAreas={serviceAreas}
                   onEditService={handleOpenEdit}
+                  onSaveServiceArea={handleSaveServiceArea}
+                  onDeleteServiceArea={handleDeleteServiceArea}
                 />
               )}
             </>

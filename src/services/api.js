@@ -1,9 +1,9 @@
-// API service layer — centralised fetch wrapper for CareWell HomeVisit Platform
+// API service layer — centralised fetch wrapper for Medserd HomeVisit Platform
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'https://api.medserd.com/api/v1'
 
 function getToken() {
-  return localStorage.getItem('cw_token')
+  return localStorage.getItem('token') || localStorage.getItem('cw_token')
 }
 
 async function request(path, options = {}) {
@@ -61,6 +61,10 @@ export const api = {
       const q = params ? '?' + new URLSearchParams(params).toString() : ''
       return request(`/professionals${q}`)
     },
+    nearby: (params) => {
+      const q = params ? '?' + new URLSearchParams(params).toString() : ''
+      return request(`/professionals/nearby${q}`)
+    },
     show: (id) => request(`/professionals/${id}`),
   },
 
@@ -90,6 +94,11 @@ export const api = {
   payment: {
     initializeEscrow: (body) =>
       request('/payment/initialize', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    verify: (body) =>
+      request('/payments/paystack/verify', {
         method: 'POST',
         body: JSON.stringify(body),
       }),
@@ -170,6 +179,12 @@ export const api = {
     updateService: (id, body) =>
       request(`/admin/services/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     serviceAreas: () => request('/admin/service-areas'),
+    createServiceArea: (body) =>
+      request('/admin/service-areas', { method: 'POST', body: JSON.stringify(body) }),
+    updateServiceArea: (id, body) =>
+      request(`/admin/service-areas/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    deleteServiceArea: (id) =>
+      request(`/admin/service-areas/${id}`, { method: 'DELETE' }),
   },
 }
 

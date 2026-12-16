@@ -6,7 +6,7 @@ import StatusBadge from '../../components/common/StatusBadge.jsx'
 import EmptyState from '../../components/common/EmptyState.jsx'
 import Toast from '../../components/common/Toast.jsx'
 import MessagesTab from './tabs/MessagesTab.jsx'
-
+import BookingDirectionsModal from '../../components/BookingDirectionsModal.jsx'
 function VerificationBanner({ professional }) {
   if (!professional) {
     return (
@@ -129,6 +129,9 @@ export default function ProfessionalDashboard({
     follow_up: false,
   })
   const [savingComplete, setSavingComplete] = useState(false)
+
+  // Directions modal - holds the full booking object
+  const [directionsBooking, setDirectionsBooking] = useState(null)
 
   const [statusFilter, setStatusFilter] = useState(() => {
     return sessionStorage.getItem('professional_booking_filter') || ''
@@ -381,16 +384,16 @@ export default function ProfessionalDashboard({
 
   const bookingActions = (b) => (
     <div className="flex flex-wrap gap-2">
-      {b.address && (
-        <a
-          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.address)}`}
-          target="_blank"
-          rel="noopener noreferrer"
+      {(b.address || b.latitude || b.lat || b.longitude || b.lng) && (
+        <button
+          type="button"
+          onClick={() => setDirectionsBooking(b)}
           className="rounded-full border border-sky-200 bg-sky-50 px-4 py-2 text-xs font-bold text-sky-700 hover:bg-sky-100"
         >
           📍 Get Directions
-        </a>
+        </button>
       )}
+
       {b.status === 'pending' && professional?.is_approved && (
         <>
           <button
@@ -407,6 +410,7 @@ export default function ProfessionalDashboard({
           </button>
         </>
       )}
+
       {b.status === 'confirmed' && (
         <>
           <button
@@ -441,17 +445,13 @@ export default function ProfessionalDashboard({
         {b.id ? ` · Booking #${b.id}` : ''}
         {b.scheduled_at ? ` · ${new Date(b.scheduled_at).toLocaleString()}` : ''}
       </p>
-      {b.address && (
-        <p className="text-sm text-slate-500">📍 {b.address}</p>
-      )}
+      {b.address && <p className="text-sm text-slate-500">📍 {b.address}</p>}
       {(b.total_amount != null || b.amount != null) && (
         <p className="text-xs font-semibold text-slate-700">
           Amount: ₦{Number(b.total_amount ?? b.amount).toLocaleString()}
         </p>
       )}
-      {b.patient_phone && (
-        <p className="text-xs text-slate-500">📞 {b.patient_phone}</p>
-      )}
+      {b.patient_phone && <p className="text-xs text-slate-500">📞 {b.patient_phone}</p>}
       {b.concern_description && (
         <p className="text-xs italic text-slate-600">"{b.concern_description}"</p>
       )}
@@ -464,6 +464,7 @@ export default function ProfessionalDashboard({
         <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />
       )}
 
+      {/* Complete visit modal */}
       {completeModalBooking && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
@@ -543,6 +544,15 @@ export default function ProfessionalDashboard({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Leaflet Directions Modal */}
+      {directionsBooking && (
+        <BookingDirectionsModal
+          booking={directionsBooking}
+          clinicianLocation={professional}
+          onClose={() => setDirectionsBooking(null)}
+        />
       )}
 
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 lg:hidden">

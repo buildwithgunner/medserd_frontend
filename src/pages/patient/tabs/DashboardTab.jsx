@@ -16,6 +16,7 @@ export default function DashboardTab({
   onCancelBooking,
   onMarkRead,
   onPayEscrow,
+  payingBookingId = null,
 }) {
   const stats = [
     {
@@ -108,7 +109,7 @@ export default function DashboardTab({
         <div>
           <strong>Medical Emergency Notice:</strong> If you or a family member are
           experiencing chest pain, difficulty breathing, or severe trauma, contact
-          emergency services (911 / 112) immediately. CareWell provides scheduled
+          emergency services (911 / 112) immediately. Medserd provides scheduled
           and urgent home visits, not emergency rescue.
         </div>
       </div>
@@ -159,52 +160,65 @@ export default function DashboardTab({
           />
         ) : (
           <div className="space-y-3">
-            {upcomingBookings.slice(0, 3).map((b) => (
-              <div
-                key={b.id}
-                className="p-5 rounded-2xl bg-white border border-cw-border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                {/* Info */}
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base font-bold text-cw-heading">
-                      {b.professional?.name || 'Assigned Clinician'}
-                    </h3>
-                    <span className="text-xs text-cw-primary font-semibold">
-                      {b.professional?.specialization || b.service?.name}
-                    </span>
+            {upcomingBookings.slice(0, 3).map((b) => {
+              const isPaying = payingBookingId === b.id
+              const isPaid = b.payment_status === 'paid'
+              const displayAmount =
+                b.amount || b.total_amount || b.service?.base_price || 15000
+
+              return (
+                <div
+                  key={b.id}
+                  className="p-5 rounded-2xl bg-white border border-cw-border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  {/* Info */}
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-base font-bold text-cw-heading">
+                        {b.professional?.name || 'Assigned Clinician'}
+                      </h3>
+                      <span className="text-xs text-cw-primary font-semibold">
+                        {b.professional?.specialization || b.service?.name}
+                      </span>
+                    </div>
+                    <p className="text-xs text-cw-muted">📅 {formatDate(b.scheduled_at)}</p>
+                    <p className="text-xs text-cw-muted">📍 {b.address}</p>
                   </div>
-                  <p className="text-xs text-cw-muted">📅 {formatDate(b.scheduled_at)}</p>
-                  <p className="text-xs text-cw-muted">📍 {b.address}</p>
+
+                  {/* Actions */}
+                  <div className="flex flex-col sm:flex-row items-end sm:items-center gap-2 shrink-0">
+                    <StatusBadge status={b.status} />
+
+                    {isPaid ? (
+                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Escrow Paid ✓
+                      </span>
+                    ) : (
+                      b.status !== 'cancelled' && (
+                        <button
+                          onClick={() => onPayEscrow(b.id)}
+                          disabled={isPaying}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 transition shadow-sm whitespace-nowrap"
+                        >
+                          {isPaying
+                            ? 'Redirecting…'
+                            : `Pay ₦${Number(displayAmount).toLocaleString()} to Secure Escrow 🔒`}
+                        </button>
+                      )
+                    )}
+
+                    {['pending', 'confirmed'].includes(b.status) && (
+                      <button
+                        onClick={() => onCancelBooking(b.id)}
+                        className="px-3 py-1.5 rounded-full text-xs font-semibold text-red-600 border border-red-200 hover:bg-red-50 transition"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                 </div>
-
-                {/* Actions */}
-                <div className="flex flex-col sm:flex-row items-end sm:items-center gap-2 shrink-0">
-                  <StatusBadge status={b.status} />
-
-                  {/* Pay to Secure Escrow */}
-                  {(b.payment_status === 'unpaid' ||
-                    b.payment_status === 'pending' ||
-                    !b.payment_status) && (
-                    <button
-                      onClick={() => onPayEscrow(b.id)}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-sm whitespace-nowrap"
-                    >
-                      Pay ₦{b.amount || b.total_amount || '—'} to Secure Escrow 🔒
-                    </button>
-                  )}
-
-                  {['pending', 'confirmed'].includes(b.status) && (
-                    <button
-                      onClick={() => onCancelBooking(b.id)}
-                      className="px-3 py-1.5 rounded-full text-xs font-semibold text-red-600 border border-red-200 hover:bg-red-50 transition"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </section>
