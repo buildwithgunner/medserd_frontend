@@ -87,21 +87,34 @@ export default function BookVisitTab({
   }
 
   const lookupAddressFromCoords = async (rLat, rLng) => {
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-        rLat
-      )}&lon=${encodeURIComponent(rLng)}&zoom=18&addressdetails=1`
-      const res = await fetch(url, {
-        headers: { 'Accept-Language': 'en' },
-      })
-      if (!res.ok) return null
-      const data = await res.json()
-      return data?.display_name || null
-    } catch {
-      return null
-    }
-  }
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+      rLat
+    )}&lon=${encodeURIComponent(rLng)}&zoom=18&addressdetails=1`
 
+    const res = await fetch(url, {
+      headers: { 'Accept-Language': 'en' },
+    })
+    if (!res.ok) return null
+
+    const data = await res.json()
+    const a = data.address || {}
+
+    // Prefer street-level details when available
+    const parts = [
+      a.house_number,
+      a.road || a.pedestrian || a.footway || a.path,
+      a.neighbourhood || a.suburb || a.quarter || a.residential || a.hamlet,
+      a.city || a.town || a.village || a.county,
+      a.state,
+    ].filter(Boolean)
+
+    // Use the more detailed version if we have enough parts, otherwise fall back
+    return parts.length >= 2 ? parts.join(', ') : data.display_name || null
+  } catch {
+    return null
+  }
+}
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
       setLocStatus({

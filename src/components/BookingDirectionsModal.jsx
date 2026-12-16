@@ -18,6 +18,22 @@ function isValidCoords(lat, lng) {
   )
 }
 
+// Straight-line distance (Haversine) in kilometers
+function getStraightLineKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180
+  const R = 6371 // Earth radius in km
+
+  const dLat = toRad(lat2 - lat1)
+  const dLon = toRad(lon2 - lon1)
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
+
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return Number((R * c).toFixed(1))
+}
+
 const patientIcon = L.divIcon({
   className: '',
   html: `<div style="width:18px;height:18px;border-radius:9999px;background:#e11d48;border:3px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,.35);"></div>`,
@@ -68,6 +84,12 @@ export default function BookingDirectionsModal({ booking, clinicianLocation, onC
 
   const fullAddress = [booking.address, booking.city, booking.state].filter(Boolean).join(', ')
 
+  // Calculate straight-line distance
+  const distanceKm =
+    bookingPos && clinicianPos
+      ? getStraightLineKm(clinicianPos[0], clinicianPos[1], bookingPos[0], bookingPos[1])
+      : null
+
   const copyText = hasBookingCoords
     ? `${fullAddress ? `${fullAddress} — ` : ''}${bLat}, ${bLng}`
     : fullAddress
@@ -103,6 +125,13 @@ export default function BookingDirectionsModal({ booking, clinicianLocation, onC
               {fullAddress || 'Address not provided'}
               {hasBookingCoords ? ` (${bLat.toFixed(5)}, ${bLng.toFixed(5)})` : ''}
             </p>
+
+            {/* Distance */}
+            {distanceKm !== null && (
+              <p className="mt-1 text-xs font-semibold text-sky-700">
+                ≈ {distanceKm} km away (straight-line)
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -176,6 +205,9 @@ export default function BookingDirectionsModal({ booking, clinicianLocation, onC
                 <span className="h-2.5 w-2.5 rounded-full bg-sky-600" />
                 Your pin
               </span>
+            )}
+            {distanceKm !== null && (
+              <span className="font-semibold text-sky-700">≈ {distanceKm} km</span>
             )}
           </div>
 
