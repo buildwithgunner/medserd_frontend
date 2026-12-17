@@ -1,14 +1,15 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
-import { MapPin, Navigation, Clock, LocateFixed, Search, Stethoscope } from 'lucide-react'
+import { MapPin, Navigation, Clock, LocateFixed, Search, Stethoscope, Sparkles } from 'lucide-react'
 import StatusBadge from '../../../components/common/StatusBadge.jsx'
 import {
-  extractLatLng,
+  enrichProfessionalsWithProximity,
   formatEtaFromMinutes,
   getRoadRoute,
   isValidCoords,
   lookupStreetAddress,
+  resolveProfessionalOrigin,
   toValidNumber,
 } from '../../../utils/location.js'
 
@@ -16,6 +17,7 @@ const DEFAULT_HUB = {
   lat: 9.0765,
   lng: 7.3986,
   label: 'Service Base (Abuja Hub)',
+  sourceType: 'hub',
 }
 
 const originIcon = L.divIcon({
@@ -62,40 +64,26 @@ function ClickToPick({ onPick }) {
   return null
 }
 
-function resolveOriginInfo(selectedProfessional) {
-  const profCoords = extractLatLng(selectedProfessional)
-  if (profCoords) {
-    return {
-      ...profCoords,
-      label: selectedProfessional?.name || 'Clinician',
-      sourceType: 'clinician',
-    }
+function resolveOriginInfo(selectedProfessional, nearestProfessional) {
+  if (selectedProfessional) {
+    if (selectedProfessional._origin) return selectedProfessional._origin
+    const resolved = resolveProfessionalOrigin(selectedProfessional)
+    if (resolved) return resolved
+    return null
   }
 
-  const areas =
-    selectedProfessional?.serviceAreas ||
-    selectedProfessional?.service_areas ||
-    []
-  for (const area of areas) {
-    const areaCoords = extractLatLng(area)
-    if (areaCoords) {
-      return {
-        ...areaCoords,
-        label: area.name ? `${area.name} Base` : 'Service Base',
-        sourceType: 'area',
-      }
-    }
+  if (nearestProfessional) {
+    if (nearestProfessional._origin) return nearestProfessional._origin
+    const resolved = resolveProfessionalOrigin(nearestProfessional)
+    if (resolved) return resolved
   }
 
-  return {
-    ...DEFAULT_HUB,
-    sourceType: 'hub',
-  }
+  return DEFAULT_HUB
 }
 
 export default function BookVisitTab({
-  professionals,
-  services,
+  professionals = [],
+  services = [],
   bookingForm,
   setBookingForm,
   bookingErrors,
@@ -122,13 +110,20 @@ export default function BookVisitTab({
   const lng = toValidNumber(bookingForm.longitude)
   const hasCoords = isValidCoords(lat, lng)
 
+  const rankedProfessionals = useMemo(
+    () => enrichProfessionalsWithProximity(professionals, hasCoords ? { lat, lng } : null),
+    [professionals, hasCoords, lat, lng]
+  )
+
   const selectedProfessional = useMemo(
     () =>
-      professionals.find(
+      rankedProfessionals.find(
         (p) => String(p.id) === String(bookingForm.professional_id)
       ) || null,
-    [professionals, bookingForm.professional_id]
+    [rankedProfessionals, bookingForm.professional_id]
   )
+
+  const nearestProfessional = rankedProfessionals[0] || null
 
   const selectedService = useMemo(
     () =>
@@ -137,23 +132,20 @@ export default function BookVisitTab({
     [services, bookingForm.service_id]
   )
 
-  // Origin: selected clinician GPS -> clinician service area GPS -> fallback service hub
   const originInfo = useMemo(
-    () => resolveOriginInfo(selectedProfessional),
-    [selectedProfessional]
+    () => resolveOriginInfo(selectedProfessional, nearestProfessional),
+    [selectedProfessional, nearestProfessional]
   )
-
-  const originCoords = originInfo
 
   useEffect(() => {
     let active = true
-    if (!hasCoords || !originCoords) {
+    if (!hasCoords || !originInfo) {
       return () => {
         active = false
       }
     }
 
-    getRoadRoute(originCoords.lat, originCoords.lng, lat, lng).then((res) => {
+    getRoadRoute(originInfo.lat, originInfo.lng, lat, lng).then((res) => {
       if (!active) return
       setRouteInfo(res)
       setEtaLabel(formatEtaFromMinutes(res.durationMin))
@@ -162,7 +154,7 @@ export default function BookVisitTab({
     return () => {
       active = false
     }
-  }, [hasCoords, originCoords, lat, lng])
+  }, [hasCoords, originInfo, lat, lng])
 
   const updatePinAndLookupAddress = async (newLat, newLng, prefixMsg = '') => {
     const seq = ++lookupSeqRef.current
@@ -189,7 +181,7 @@ export default function BookVisitTab({
       }))
       setLocStatus({
         type: 'ok',
-        text: `${prefixMsg ? `${prefixMsg} ` : ''}Street address updated. Edit below to add house or landmark details.`,
+        text: `${prefixMsg ? `${prefixMsg} ` : ''}Street address updated. Edit below to add gate, flat, or landmark cues.`,
       })
     } else {
       setLocStatus({
@@ -251,7 +243,7 @@ export default function BookVisitTab({
     setShowMap(true)
 
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=1&q=${encodeURIComponent(
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(
         query
       )}`
       const res = await fetch(url, {
@@ -287,14 +279,26 @@ export default function BookVisitTab({
     }
   }
 
+  const activeRoute = hasCoords && originInfo ? routeInfo : null
+  const activeEta = hasCoords && originInfo ? etaLabel : '—'
+
   const boundsPoints = useMemo(() => {
     if (!hasCoords) return []
-    if (routeInfo?.coordinates?.length > 1) return routeInfo.coordinates
+    if (!originInfo) return [[lat, lng]]
+    if (activeRoute?.coordinates?.length > 1) return activeRoute.coordinates
     return [
-      [originCoords.lat, originCoords.lng],
+      [originInfo.lat, originInfo.lng],
       [lat, lng],
     ]
-  }, [hasCoords, routeInfo, originCoords, lat, lng])
+  }, [hasCoords, originInfo, activeRoute, lat, lng])
+
+  const fallbackCenter = useMemo(
+    () =>
+      originInfo
+        ? [originInfo.lat, originInfo.lng]
+        : [DEFAULT_HUB.lat, DEFAULT_HUB.lng],
+    [originInfo]
+  )
 
   if (bookingSuccess) {
     const isPaying = payingBookingId === bookingSuccess.id
@@ -365,7 +369,7 @@ export default function BookVisitTab({
           Request a Home Medical Visit
         </h1>
         <p className="text-sm text-cw-muted mt-1">
-          Pin your location to preview clinician dispatch route &amp; ETA, then confirm your visit request.
+          Pin your location to see nearby clinicians, live route &amp; ETA, then confirm your visit request.
         </p>
       </header>
 
@@ -383,7 +387,13 @@ export default function BookVisitTab({
                   Dispatch Route &amp; Home Pin
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  From: <span className="font-semibold text-slate-700">{originInfo.label}</span> → To:{' '}
+                  {originInfo ? (
+                    <>
+                      From: <span className="font-semibold text-slate-700">{originInfo.label}</span> → To:{' '}
+                    </>
+                  ) : (
+                    <>Destination: </>
+                  )}
                   <span className="font-semibold text-orange-600">
                     {hasCoords ? 'Your Home Pin' : 'Tap map or Use Current Location'}
                   </span>
@@ -424,7 +434,7 @@ export default function BookVisitTab({
           {showMap && (
             <div className="relative h-64 sm:h-72 w-full bg-slate-100">
               <MapContainer
-                center={hasCoords ? [lat, lng] : [originCoords.lat, originCoords.lng]}
+                center={hasCoords ? [lat, lng] : fallbackCenter}
                 zoom={hasCoords ? 14 : 12}
                 className="h-full w-full z-0"
                 scrollWheelZoom
@@ -435,7 +445,7 @@ export default function BookVisitTab({
                 />
                 <FitRouteBounds
                   points={boundsPoints}
-                  fallbackCenter={[originCoords.lat, originCoords.lng]}
+                  fallbackCenter={fallbackCenter}
                   showMap={showMap}
                 />
                 <ClickToPick
@@ -445,13 +455,15 @@ export default function BookVisitTab({
                 />
 
                 {/* Origin Marker (Clinician / Service Base) */}
-                <Marker position={[originCoords.lat, originCoords.lng]} icon={originIcon}>
-                  <Popup>
-                    <strong>{originInfo.label}</strong>
-                    <br />
-                    Dispatch origin
-                  </Popup>
-                </Marker>
+                {originInfo && (
+                  <Marker position={[originInfo.lat, originInfo.lng]} icon={originIcon}>
+                    <Popup>
+                      <strong>{originInfo.label}</strong>
+                      <br />
+                      Dispatch origin
+                    </Popup>
+                  </Marker>
+                )}
 
                 {/* Destination Marker (Patient Home Pin) */}
                 {hasCoords && (
@@ -475,14 +487,14 @@ export default function BookVisitTab({
                 )}
 
                 {/* Route Line */}
-                {hasCoords && routeInfo?.coordinates?.length > 1 && (
+                {hasCoords && originInfo && activeRoute?.coordinates?.length > 1 && (
                   <Polyline
-                    positions={routeInfo.coordinates}
+                    positions={activeRoute.coordinates}
                     pathOptions={{
                       color: '#ea580c',
                       weight: 5,
                       opacity: 0.9,
-                      dashArray: routeInfo.isFallback ? '8 8' : undefined,
+                      dashArray: activeRoute.isFallback ? '8 8' : undefined,
                     }}
                   />
                 )}
@@ -490,23 +502,77 @@ export default function BookVisitTab({
             </div>
           )}
 
-          {/* Address Input + Route/ETA Strip */}
-          <div className="space-y-3 p-5">
-            {originCoords && hasCoords && (
+          {/* Route/ETA Strip + Proximity Clinician Quick-Pick + Address Input */}
+          <div className="space-y-4 p-5">
+            {originInfo && hasCoords && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-orange-50/70 px-3.5 py-2.5 text-xs">
                 <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">
-                  <span>~{routeInfo?.distanceKm ?? '—'} km</span>
+                  <span>~{activeRoute?.distanceKm ?? '—'} km</span>
                   <span>•</span>
-                  <span>~{routeInfo?.durationMin ?? '—'} min est. travel</span>
+                  <span>~{activeRoute?.durationMin ?? '—'} min est. travel</span>
                   <span>•</span>
                   <span className="inline-flex items-center gap-1 text-orange-700">
                     <Clock className="h-3.5 w-3.5" />
-                    ETA {etaLabel}
+                    ETA {activeEta}
                   </span>
                 </div>
                 <span className="font-mono text-[11px] text-slate-600">
                   Pin: {lat.toFixed(5)}, {lng.toFixed(5)}
                 </span>
+              </div>
+            )}
+
+            {/* Nearby Clinicians Quick-Pick Strip */}
+            {rankedProfessionals.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                    {hasCoords
+                      ? 'Closest Approved Clinicians to Your Pin'
+                      : 'Available Approved Clinicians'}
+                  </span>
+                  <span className="text-[11px] text-slate-400">Tap to select</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {rankedProfessionals.slice(0, 3).map((p) => {
+                    const isSelected = String(bookingForm.professional_id) === String(p.id)
+                    const areaName = (p.serviceAreas || p.service_areas || [])[0]?.name
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() =>
+                          setBookingForm((prev) => ({
+                            ...prev,
+                            professional_id: String(p.id),
+                          }))
+                        }
+                        className={`rounded-xl border p-3 text-left transition ${
+                          isSelected
+                            ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-200'
+                            : 'border-slate-200 bg-slate-50/60 hover:border-emerald-400 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-bold text-slate-900">{p.name}</span>
+                          {p._distanceKm !== null && (
+                            <span className="shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                              {p._distanceKm} km
+                            </span>
+                          )}
+                        </div>
+                        <p className="truncate text-[11px] font-medium text-emerald-700 mt-0.5">
+                          {p.specialization || p.profession || 'Clinician'}
+                        </p>
+                        <p className="truncate text-[10px] text-slate-500 mt-0.5">
+                          {p._etaMin ? `~${p._etaMin} min ETA` : areaName || 'Available'}
+                          {areaName && p._etaMin ? ` · ${areaName}` : ''}
+                        </p>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             )}
 
@@ -526,11 +592,11 @@ export default function BookVisitTab({
                 onChange={(e) =>
                   setBookingForm({ ...bookingForm, address: e.target.value })
                 }
-                placeholder="Street name, house/flat number, compound or nearest landmark"
+                placeholder="Street name, house/flat number, compound, gate or nearest landmark"
                 className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
               />
               <p className="mt-1 text-[11px] text-slate-500">
-                Click the map or drag the orange Home Pin to adjust. You can edit the address above to add gate, flat, or landmark notes.
+                Click the map or drag the orange Home Pin to adjust. Edit the address above to add gate, flat, or compound landmark cues for the clinician.
               </p>
               {bookingErrors.address && (
                 <p className="mt-1 text-xs text-red-600" role="alert">
@@ -574,10 +640,15 @@ export default function BookVisitTab({
                 }
                 className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
               >
-                <option value="">Select an approved clinician…</option>
-                {professionals.map((p) => (
+                <option value="">
+                  {rankedProfessionals.length > 0
+                    ? 'Select an approved clinician…'
+                    : 'No approved clinicians available right now'}
+                </option>
+                {rankedProfessionals.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} — {p.specialization}
+                    {p.name} — {p.specialization || p.profession || 'Clinician'}
+                    {p._distanceKm !== null ? ` · ${p._distanceKm} km (~${p._etaMin} min)` : ''}
                     {p.hourly_rate
                       ? ` (₦${Number(p.hourly_rate).toLocaleString()}/hr)`
                       : ''}
@@ -756,8 +827,8 @@ export default function BookVisitTab({
               <div>
                 <span className="block text-[10px] uppercase text-slate-400">Route &amp; ETA</span>
                 <span className="font-semibold text-slate-900">
-                  {hasCoords && routeInfo
-                    ? `~${routeInfo.distanceKm ?? '—'} km · ~${routeInfo.durationMin ?? '—'} min (ETA ${etaLabel})`
+                  {hasCoords && activeRoute
+                    ? `~${activeRoute.distanceKm ?? '—'} km · ~${activeRoute.durationMin ?? '—'} min (ETA ${activeEta})`
                     : 'Drop Home Pin to preview'}
                 </span>
               </div>

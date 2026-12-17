@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../../services/api.js'
+import { api, unwrapList } from '../../services/api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import Toast from '../../components/common/Toast.jsx'
 
@@ -12,12 +12,6 @@ import FindProfessionalsTab from './tabs/FindProfessionalsTab.jsx'
 import RecordsTab from './tabs/RecordsTab.jsx'
 import NotificationsTab from './tabs/NotificationsTab.jsx'
 import ProfileTab from './tabs/ProfileTab.jsx'
-
-const getList = (response) => {
-  if (Array.isArray(response?.data)) return response.data
-  if (Array.isArray(response?.data?.data)) return response.data.data
-  return []
-}
 
 const createInitialBookingForm = (user) => ({
   professional_id: '',
@@ -131,11 +125,11 @@ export default function PatientDashboard({
       ])
 
       if (dashRes?.data) setDashboard(dashRes.data)
-      setBookings(getList(bRes))
-      setConsultations(getList(cRes))
-      setNotifications(getList(nRes))
-      setProfessionals(getList(pRes))
-      setServices(getList(sRes))
+      setBookings(unwrapList(bRes))
+      setConsultations(unwrapList(cRes))
+      setNotifications(unwrapList(nRes))
+      setProfessionals(unwrapList(pRes))
+      setServices(unwrapList(sRes))
     } catch (e) {
       setError(e.message || 'Unable to load dashboard data.')
     } finally {
@@ -330,14 +324,21 @@ export default function PatientDashboard({
   )
 
   const filteredProfessionals = useMemo(() => {
-    const q = profSearch.toLowerCase()
+    const q = profSearch.trim().toLowerCase()
+    const spec = profSpec.trim().toLowerCase()
     return professionals.filter((p) => {
+      const servicesText = (p.services || []).map((s) => s.name || s.title).join(' ').toLowerCase()
+      const areasText = (p.serviceAreas || p.service_areas || []).map((a) => `${a.name || ''} ${a.city || ''}`).join(' ').toLowerCase()
       const matchesQuery =
         !q ||
         p.name?.toLowerCase().includes(q) ||
-        p.specialization?.toLowerCase().includes(q)
+        p.specialization?.toLowerCase().includes(q) ||
+        p.profession?.toLowerCase().includes(q) ||
+        p.bio?.toLowerCase().includes(q) ||
+        servicesText.includes(q) ||
+        areasText.includes(q)
       const matchesSpec =
-        !profSpec || p.specialization?.toLowerCase() === profSpec.toLowerCase()
+        !spec || p.specialization?.trim().toLowerCase() === spec
       return matchesQuery && matchesSpec
     })
   }, [professionals, profSearch, profSpec])
@@ -635,6 +636,18 @@ export default function PatientDashboard({
                 setProfSearch={setProfSearch}
                 profSpec={profSpec}
                 setProfSpec={setProfSpec}
+                patientCoords={
+                  bookingForm.latitude != null && bookingForm.longitude != null
+                    ? { lat: Number(bookingForm.latitude), lng: Number(bookingForm.longitude) }
+                    : null
+                }
+                onSetPatientCoords={(coords) =>
+                  setBookingForm((prev) => ({
+                    ...prev,
+                    latitude: coords.lat,
+                    longitude: coords.lng,
+                  }))
+                }
                 onBook={(id) => {
                   setBookingForm((prev) => ({
                     ...prev,

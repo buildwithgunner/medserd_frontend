@@ -1,6 +1,19 @@
 // API service layer — centralised fetch wrapper for Medserd HomeVisit Platform
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'https://api.medserd.com/api/v1'
+const API_BASE = (
+  import.meta.env.VITE_API_BASE ||
+  import.meta.env.VITE_API_URL ||
+  'https://api.medserd.com/api/v1'
+).replace(/\/+$/, '')
+
+export function unwrapList(response) {
+  if (Array.isArray(response)) return response
+  if (Array.isArray(response?.data)) return response.data
+  if (Array.isArray(response?.data?.data)) return response.data.data
+  if (Array.isArray(response?.professionals)) return response.professionals
+  if (Array.isArray(response?.services)) return response.services
+  return []
+}
 
 function getToken() {
   return localStorage.getItem('token') || localStorage.getItem('cw_token')
@@ -141,6 +154,10 @@ export const api = {
       request(`/professional/bookings/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify(body),
+      }),
+    confirmArrival: (id) =>
+      request(`/professional/bookings/${id}/arrive`, {
+        method: 'POST',
       }),
   },
 

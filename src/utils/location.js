@@ -121,3 +121,118 @@ export async function lookupStreetAddress(lat, lon) {
     return null
   }
 }
+
+export function resolveProfessionalOrigin(prof) {
+  if (!prof) return null
+
+  const direct = extractLatLng({
+    lat: prof.origin_lat ?? prof.lat ?? prof.latitude ?? prof.user?.latitude,
+    lng: prof.origin_lng ?? prof.lng ?? prof.longitude ?? prof.user?.longitude,
+  })
+  if (direct) {
+    return {
+      ...direct,
+      label: prof.origin_label || prof.name || 'Clinician',
+      sourceType: prof.origin_source || 'clinician',
+    }
+  }
+
+  const areas = prof.serviceAreas || prof.service_areas || []
+  for (const area of areas) {
+    const areaCoords = extractLatLng(area)
+    if (areaCoords) {
+      return {
+        ...areaCoords,
+        label: area.name ? `${area.name} Base` : 'Service Base',
+        sourceType: 'area',
+        radiusKm: toValidNumber(area.radius_km ?? area.radius) ?? 10,
+      }
+    }
+  }
+
+  return null
+}
+
+export function enrichProfessionalsWithProximity(professionals = [], patientCoords = null) {
+  const hasPatient =
+    patientCoords && isValidCoords(toValidNumber(patientCoords.lat), toValidNumber(patientCoords.lng))
+  const pLat = hasPatient ? Number(patientCoords.lat) : null
+  const pLng = hasPatient ? Number(patientCoords.lng) : null
+
+  return [...professionals]
+    .map((prof) => {
+      const origin = resolveProfessionalOrigin(prof)
+      const areas = prof.serviceAreas || prof.service_areas || []
+
+      let bestDist = toValidNumber(prof.distance_km)
+      let bestOrigin = origin
+      let isInArea = false
+
+      if (hasPatient) {
+        if (origin) {
+          const d = getStraightLineKm(origin.lat, origin.lng, pLat, pLng)
+          if (d !== null) {
+            bestDist = d
+            isInArea = d <= (origin.radiusKm ?? 10)
+          }
+        }
+        for (const area of areas) {
+          const aCoords = extractLatLng(area)
+          if (!aCoords) continue
+          const d = getStraightLineKm(aCoords.lat, aCoords.lng, pLat, pLng)
+          if (d !== null && (bestDist === null || d < bestDist)) {
+            bestDist = d
+            bestOrigin = {
+              ...aCoords,
+              label: area.name ? `${area.name} Base` : 'Service Base',
+              sourceType: 'area',
+              radiusKm: toValidNumber(area.radius_km ?? area.radius) ?? 10,
+            }
+            isInArea = d <= (toValidNumber(area.radius_km ?? area.radius) ?? 10)
+          }
+        }
+      }
+
+      const etaMin =
+        bestDist !== null
+          ? toValidNumber(prof.estimated_eta_min) ?? Math.max(3, Math.round((bestDist / 28) * 60))
+          : null
+
+      return {
+        ...prof,
+        _origin: bestOrigin,
+        _distanceKm: bestDist,
+        _etaMin: etaMin,
+        _isInArea: isInArea,
+      }
+    })
+    .sort((a, b) => {
+      if (a._isInArea !== b._isInArea) return a._isInArea ? -1 : 1
+      if (a._distanceKm !== null && b._distanceKm !== null) return a._distanceKm - b._distanceKm
+      if (a._distanceKm !== null) return -1
+      if (b._distanceKm !== null) return 1
+      return Number(b.rating || 0) - Number(a.rating || 0)
+    })
+}
+
+export function parseLocateGuide(booking) {
+  const fullAddress = [booking?.address, booking?.city, booking?.state].filter(Boolean).join(', ')
+  const landmarkCues = []
+
+  if (booking?.landmark) landmarkCues.push(booking.landmark)
+  if (booking?.notes) {
+    const landmarkMatch = String(booking.notes).match(/landmark[:\s-]+([^|\n]+)/i)
+    if (landmarkMatch?.[1]) landmarkCues.push(landmarkMatch[1].trim())
+  }
+  if (fullAddress) {
+    const parts = fullAddress.split(',').map((s) => s.trim()).filter(Boolean)
+    if (parts.length > 2) {
+      landmarkCues.push(...parts.slice(2))
+    }
+  }
+
+  return {
+    streetAddress: fullAddress || 'Address not provided',
+    cues: [...new Set(landmarkCues)].filter(Boolean),
+  }
+}

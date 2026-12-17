@@ -213,11 +213,29 @@ export default function ProfessionalDashboard({
 
   const handleUpdateBooking = async (bookingId, status) => {
     try {
-      await api.professional.updateBookingStatus(bookingId, { status })
+      const res = await api.professional.updateBookingStatus(bookingId, { status })
       showNotification(`Booking marked as ${status}.`)
+      if (status === 'confirmed') {
+        const updatedBooking =
+          res?.data || bookings.find((b) => b.id === bookingId) || null
+        if (updatedBooking) {
+          setDirectionsBooking(updatedBooking)
+        }
+      }
       loadData()
     } catch (e) {
       showNotification(e.message || 'Failed to update booking.', 'error')
+    }
+  }
+
+  const handleConfirmArrival = async (booking) => {
+    try {
+      await api.professional.confirmArrival(booking.id)
+      showNotification('Arrival confirmed! Patient has been notified.')
+      loadData()
+    } catch (e) {
+      showNotification(e.message || 'Could not confirm arrival.', 'error')
+      throw e
     }
   }
 
@@ -551,6 +569,7 @@ export default function ProfessionalDashboard({
         <BookingDirectionsModal
           booking={directionsBooking}
           clinicianLocation={professional}
+          onConfirmArrival={handleConfirmArrival}
           onClose={() => setDirectionsBooking(null)}
         />
       )}

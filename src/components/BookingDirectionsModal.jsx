@@ -1,8 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-leaflet'
 import L from 'leaflet'
-import { Navigation, Clock, MapPin, X, Copy, Check } from 'lucide-react'
-import { extractLatLng, formatEtaFromMinutes, getRoadRoute } from '../utils/location.js'
+import {
+  Navigation,
+  Clock,
+  MapPin,
+  X,
+  Copy,
+  Check,
+  Phone,
+  DoorOpen,
+  Compass,
+  CheckCircle2,
+} from 'lucide-react'
+import {
+  extractLatLng,
+  formatEtaFromMinutes,
+  getRoadRoute,
+  parseLocateGuide,
+} from '../utils/location.js'
 
 const clinicianIcon = L.divIcon({
   className: '',
@@ -25,9 +41,9 @@ function FitRouteBounds({ points }) {
     const timer = setTimeout(() => {
       map.invalidateSize()
       if (points.length >= 2) {
-        map.fitBounds(points, { padding: [36, 36], maxZoom: 15 })
+        map.fitBounds(points, { padding: [36, 36], maxZoom: 16 })
       } else if (points.length === 1) {
-        map.setView(points[0], 15)
+        map.setView(points[0], 16)
       }
     }, 100)
 
@@ -43,6 +59,7 @@ export default function BookingDirectionsModal({
   booking,
   clinicianCoords,
   clinicianLocation,
+  onConfirmArrival,
 }) {
   const propOrigin = useMemo(
     () => extractLatLng(clinicianCoords || clinicianLocation),
@@ -53,6 +70,9 @@ export default function BookingDirectionsModal({
   const [route, setRoute] = useState(null)
   const [etaLabel, setEtaLabel] = useState('—')
   const [copied, setCopied] = useState(false)
+  const [previewCloseRange, setPreviewCloseRange] = useState(false)
+  const [confirmingArrival, setConfirmingArrival] = useState(false)
+  const [arrivalConfirmed, setArrivalConfirmed] = useState(false)
 
   const liveCoords = propOrigin || geoOrigin
 
@@ -99,6 +119,30 @@ export default function BookingDirectionsModal({
   const activeRoute = hasOrigin ? route : null
   const activeEta = hasOrigin ? etaLabel : '—'
 
+  const isNaturallyClose =
+    activeRoute?.distanceKm != null &&
+    (activeRoute.distanceKm <= 0.5 || (activeRoute.durationMin != null && activeRoute.durationMin <= 3))
+
+  const showCloseRangeGuide = isNaturallyClose || previewCloseRange
+
+  const displayMeters = useMemo(() => {
+    if (isNaturallyClose && activeRoute?.distanceKm != null) {
+      return Math.max(20, Math.round(activeRoute.distanceKm * 1000))
+    }
+    if (previewCloseRange) return 240
+    return null
+  }, [isNaturallyClose, activeRoute, previewCloseRange])
+
+  const displayCountdownMin = useMemo(() => {
+    if (isNaturallyClose && activeRoute?.durationMin != null) {
+      return Math.max(1, activeRoute.durationMin)
+    }
+    if (previewCloseRange) return 1
+    return null
+  }, [isNaturallyClose, activeRoute, previewCloseRange])
+
+  const locateGuide = useMemo(() => parseLocateGuide(booking), [booking])
+
   const boundsPoints = useMemo(() => {
     if (activeRoute?.coordinates?.length > 1) return activeRoute.coordinates
     return [
@@ -109,7 +153,7 @@ export default function BookingDirectionsModal({
 
   if (!isOpen || !booking) return null
 
-  const fullAddress = [booking.address, booking.city, booking.state].filter(Boolean).join(', ')
+  const fullAddress = locateGuide.streetAddress
   const copyText = hasDest
     ? `${fullAddress ? `${fullAddress} — ` : ''}${destLat.toFixed(5)}, ${destLng.toFixed(5)}`
     : fullAddress
@@ -135,6 +179,17 @@ export default function BookingDirectionsModal({
     }
   }
 
+  const handleArrivalConfirm = async () => {
+    if (!onConfirmArrival || confirmingArrival) return
+    setConfirmingArrival(true)
+    try {
+      await onConfirmArrival(booking)
+      setArrivalConfirmed(true)
+    } finally {
+      setConfirmingArrival(false)
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs">
       <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl">
@@ -147,20 +202,34 @@ export default function BookingDirectionsModal({
               {booking.id ? ` · Booking #${booking.id}` : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
-            aria-label="Close directions"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPreviewCloseRange((v) => !v)}
+              className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                showCloseRangeGuide
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+              title="Toggle close-range arrival countdown & locate guide preview"
+            >
+              {showCloseRangeGuide ? 'Close-Range Active' : 'Preview Close-Range'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              aria-label="Close directions"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Map Section */}
-        <div className="relative h-64 sm:h-72 w-full bg-slate-100 shrink-0">
+        <div className="relative h-60 sm:h-68 w-full bg-slate-100 shrink-0">
           {hasDest ? (
-            <MapContainer center={[destLat, destLng]} zoom={14} className="h-full w-full z-0">
+            <MapContainer center={[destLat, destLng]} zoom={15} className="h-full w-full z-0">
               <TileLayer
                 attribution="&copy; OpenStreetMap contributors"
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -201,8 +270,76 @@ export default function BookingDirectionsModal({
           )}
         </div>
 
-        {/* Bottom Summary & Action Card (Bolt-style hierarchy) */}
+        {/* Bottom Summary, Close-Range Countdown, Locate Guide & Actions */}
         <div className="space-y-4 overflow-y-auto p-5">
+          {/* Close-Range Arrival Countdown & Detailed Locate Guide */}
+          {showCloseRangeGuide && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 text-white">
+                    <Compass className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                      Approaching Patient Door
+                    </p>
+                    <p className="text-sm font-bold text-slate-900">
+                      ~{displayMeters} m away · ~{displayCountdownMin} min countdown
+                    </p>
+                  </div>
+                </div>
+
+                {booking.patient_phone && (
+                  <a
+                    href={`tel:${booking.patient_phone}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    Call Patient
+                  </a>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-white border border-emerald-100 p-3 space-y-1.5 text-xs">
+                <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                  <DoorOpen className="h-3.5 w-3.5 text-emerald-600" />
+                  Detailed Locate Guide
+                </p>
+                <p className="text-slate-700">
+                  <span className="font-semibold">Street:</span> {locateGuide.streetAddress}
+                </p>
+                {locateGuide.cues.length > 0 && (
+                  <p className="text-slate-700">
+                    <span className="font-semibold">Landmark / Gate Cues:</span>{' '}
+                    {locateGuide.cues.join(' · ')}
+                  </p>
+                )}
+                {booking.concern_description && (
+                  <p className="text-slate-500 italic">
+                    Visit note: {booking.concern_description}
+                  </p>
+                )}
+              </div>
+
+              {onConfirmArrival && booking.status === 'confirmed' && (
+                <button
+                  type="button"
+                  onClick={handleArrivalConfirm}
+                  disabled={confirmingArrival || arrivalConfirmed}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {arrivalConfirmed
+                    ? 'Arrival Confirmed & Patient Notified ✓'
+                    : confirmingArrival
+                    ? 'Confirming Arrival…'
+                    : 'Confirm Arrival at Door'}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-2.5 rounded-2xl border border-slate-100 bg-slate-50 p-3 text-center">
             <div>
               <p className="text-[11px] uppercase tracking-wide text-slate-400">Travel Time</p>
@@ -226,7 +363,7 @@ export default function BookingDirectionsModal({
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2 text-slate-700">
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" />
-                <span>{fullAddress || 'Address not provided'}</span>
+                <span>{fullAddress}</span>
               </div>
               {copyText && (
                 <button
