@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, unwrapList } from '../../services/api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import Toast from '../../components/common/Toast.jsx'
+import { matchesProfessionQuery } from '../../utils/professions.js'
 
 // Tabs
 import DashboardTab from './tabs/DashboardTab.jsx'
@@ -324,21 +325,14 @@ export default function PatientDashboard({
   )
 
   const filteredProfessionals = useMemo(() => {
-    const q = profSearch.trim().toLowerCase()
+    const q = profSearch.trim()
     const spec = profSpec.trim().toLowerCase()
     return professionals.filter((p) => {
-      const servicesText = (p.services || []).map((s) => s.name || s.title).join(' ').toLowerCase()
-      const areasText = (p.serviceAreas || p.service_areas || []).map((a) => `${a.name || ''} ${a.city || ''}`).join(' ').toLowerCase()
-      const matchesQuery =
-        !q ||
-        p.name?.toLowerCase().includes(q) ||
-        p.specialization?.toLowerCase().includes(q) ||
-        p.profession?.toLowerCase().includes(q) ||
-        p.bio?.toLowerCase().includes(q) ||
-        servicesText.includes(q) ||
-        areasText.includes(q)
+      const matchesQuery = !q || matchesProfessionQuery(p, q)
       const matchesSpec =
-        !spec || p.specialization?.trim().toLowerCase() === spec
+        !spec ||
+        p.specialization?.trim().toLowerCase() === spec ||
+        p.profession?.trim().toLowerCase() === spec
       return matchesQuery && matchesSpec
     })
   }, [professionals, profSearch, profSpec])

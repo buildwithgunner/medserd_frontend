@@ -1,6 +1,6 @@
 // API service layer — centralised fetch wrapper for Medserd HomeVisit Platform
 
-const API_BASE = (
+export const API_BASE = (
   import.meta.env.VITE_API_BASE ||
   import.meta.env.VITE_API_URL ||
   'https://api.medserd.com/api/v1'
@@ -15,8 +15,8 @@ export function unwrapList(response) {
   return []
 }
 
-function getToken() {
-  return localStorage.getItem('token') || localStorage.getItem('cw_token')
+export function getToken() {
+  return localStorage.getItem('cw_token') || localStorage.getItem('token')
 }
 
 async function request(path, options = {}) {

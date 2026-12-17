@@ -11,7 +11,7 @@ import L from 'leaflet'
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png'
 import markerIcon from 'leaflet/dist/images/marker-icon.png'
 import markerShadow from 'leaflet/dist/images/marker-shadow.png'
-import { getMapTileConfig } from '../utils/location.js'
+import { getMapTileConfig, resolveProfessionalOrigin } from '../utils/location.js'
 
 delete L.Icon.Default.prototype._getIconUrl
 L.Icon.Default.mergeOptions({
@@ -51,7 +51,7 @@ function isAccredited(pro) {
     pro?.is_approved === true || pro?.is_approved === 1 || pro?.is_approved === '1'
   if (!approved) return false
   if (pro?.verification_status) {
-    return pro.verification_status === 'approved'
+    return !['rejected', 'pending_review', 'suspended'].includes(pro.verification_status)
   }
   return true
 }
@@ -86,12 +86,21 @@ export default function AdminDispatchMap({
   const [showBookings, setShowBookings] = useState(true)
   const [showZones, setShowZones] = useState(true)
 
+  const totalAccredited = useMemo(
+    () => professionals.filter(isAccredited),
+    [professionals]
+  )
+
   const accreditedClinicians = useMemo(() => {
-    return professionals
-      .filter(isAccredited)
-      .map((pro) => ({ ...pro, coords: parseCoords(pro) }))
-      .filter((pro) => Boolean(pro.coords))
-  }, [professionals])
+    return totalAccredited
+      .map((pro) => {
+        const direct = parseCoords(pro)
+        if (direct) return { ...pro, coords: direct }
+        const origin = resolveProfessionalOrigin(pro)
+        return origin ? { ...pro, coords: [origin.lat, origin.lng] } : null
+      })
+      .filter(Boolean)
+  }, [totalAccredited])
 
   const mappedBookings = useMemo(() => {
     return bookings
@@ -124,10 +133,10 @@ export default function AdminDispatchMap({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900">
-            Dispatch &amp; Service Zones Map
+            Dispatch &amp; Open Coverage Map
           </h2>
           <p className="text-xs text-slate-500">
-            Accredited clinicians, home-visit booking pins, and active coverage zones
+            Open coverage active everywhere — patients can book from any location (optional zones shown below)
           </p>
         </div>
 
@@ -141,7 +150,11 @@ export default function AdminDispatchMap({
                 : 'border-slate-200 bg-white text-slate-400'
             }`}
           >
-            ● Clinicians ({accreditedClinicians.length})
+            ● Clinicians ({totalAccredited.length}
+            {accreditedClinicians.length !== totalAccredited.length
+              ? ` · ${accreditedClinicians.length} pinned`
+              : ''}
+            )
           </button>
 
           <button
@@ -153,7 +166,11 @@ export default function AdminDispatchMap({
                 : 'border-slate-200 bg-white text-slate-400'
             }`}
           >
-            ● Bookings ({mappedBookings.length})
+            ● Bookings ({bookings.length}
+            {mappedBookings.length !== bookings.length
+              ? ` · ${mappedBookings.length} pinned`
+              : ''}
+            )
           </button>
 
           <button

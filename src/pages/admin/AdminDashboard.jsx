@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../../services/api.js'
+import { api, getToken, unwrapList } from '../../services/api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { swal } from '../../utils/swal.js'
 import AdminDispatchMap from '../../components/AdminDispatchMap.jsx'
@@ -49,7 +49,7 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
   const [formData, setFormData] = useState({ base_price: '', duration_minutes: '' })
   const [saving, setSaving] = useState(false)
 
-  const token = localStorage.getItem('token')
+  const token = getToken()
 
   useEffect(() => {
     sessionStorage.setItem('admin_active_tab', tab)
@@ -93,17 +93,11 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
 
       setStats(statsRes?.data || null)
 
-      const getList = (res) => {
-        if (Array.isArray(res?.data)) return res.data
-        if (Array.isArray(res?.data?.data)) return res.data.data
-        return []
-      }
-
-      setProfessionals(getList(profsRes))
-      setBookings(getList(bookingsRes))
-      setPatients(getList(patientsRes))
-      setServices(getList(servicesRes))
-      setServiceAreas(getList(areasRes))
+      setProfessionals(unwrapList(profsRes))
+      setBookings(unwrapList(bookingsRes))
+      setPatients(unwrapList(patientsRes))
+      setServices(unwrapList(servicesRes))
+      setServiceAreas(unwrapList(areasRes))
     } catch (e) {
       setError(e.message || 'Unable to load admin portal data.')
     } finally {
@@ -437,6 +431,8 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
                   professionals={professionals}
                   pendingApprovals={pendingApprovals}
                   bookings={bookings}
+                  serviceAreas={serviceAreas}
+                  setTab={setTab}
                 />
               )}
 

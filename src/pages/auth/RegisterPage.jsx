@@ -1,63 +1,49 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { HEALTHCARE_PROFESSIONS } from '../../utils/professions.js'
 
-const API_BASE =
+const API_BASE = (
   import.meta.env.VITE_API_URL ||
   import.meta.env.VITE_API_BASE ||
   'https://api.medserd.com/api/v1'
+).replace(/\/+$/, '')
 
 async function postAuth(path, body) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify(body),
-  })
+  let res
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+  } catch (networkErr) {
+    throw new Error(networkErr?.message || 'Unable to reach server. Please check your connection.')
+  }
 
-  const data = await res.json().catch(() => ({}))
+  const rawText = await res.text().catch(() => '')
+  let data = {}
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText)
+    } catch {
+      data = {}
+    }
+  }
+
   if (!res.ok) {
     const firstFieldError = data.errors
       ? Object.values(data.errors).flat()[0]
       : null
-    throw new Error(firstFieldError || data.message || 'Request failed.')
+    throw new Error(firstFieldError || data.message || `Registration failed (${res.status}).`)
   }
   return data
 }
 
-const PROFESSION_OPTIONS = [
-  'General Physician',
-  'Family Physician',
-  'Registered Nurse',
-  'Nurse Practitioner',
-  'Midwife',
-  'Pediatrician',
-  'Geriatrician',
-  'Cardiologist',
-  'Pulmonologist',
-  'Endocrinologist',
-  'Neurologist',
-  'Psychiatrist',
-  'Clinical Psychologist',
-  'Physiotherapist',
-  'Occupational Therapist',
-  'Speech Therapist',
-  'Dietitian / Nutritionist',
-  'Pharmacist',
-  'Laboratory Scientist',
-  'Radiographer',
-  'Anesthetist',
-  'Emergency Medicine Physician',
-  'Dermatologist',
-  'Ophthalmologist',
-  'ENT Specialist',
-  'Orthopedic Surgeon',
-  'General Surgeon',
-  'Obstetrician & Gynaecologist',
-  'Other',
-]
+const PROFESSION_OPTIONS = [...HEALTHCARE_PROFESSIONS, 'Other']
 
 export default function RegisterPage() {
   const { user, setAuthSession } = useAuth()
@@ -72,7 +58,8 @@ export default function RegisterPage() {
   const [passwordConfirm, setPasswordConfirm] = useState('')
 
   // Professional-only fields
-  const [profession, setProfession] = useState('General Physician')
+  const [profession, setProfession] = useState(HEALTHCARE_PROFESSIONS[0])
+  const [customProfession, setCustomProfession] = useState('')
   const [specialization, setSpecialization] = useState('')
   const [licenseNumber, setLicenseNumber] = useState('')
   const [experienceYears, setExperienceYears] = useState('')
@@ -107,8 +94,7 @@ export default function RegisterPage() {
     if (typeof setAuthSession === 'function') {
       setAuthSession({ user: loggedInUser, token })
     } else if (token) {
-      localStorage.setItem('auth_token', token)
-      localStorage.setItem('token', token)
+      localStorage.setItem('cw_token', token)
     }
 
     navigate(`/${loggedInUser?.role || role}/dashboard`, { replace: true })
@@ -118,6 +104,14 @@ export default function RegisterPage() {
     e.preventDefault()
     if (password !== passwordConfirm) {
       setError('Passwords do not match. Please re-enter.')
+      return
+    }
+
+    const resolvedProfession =
+      profession === 'Other' ? customProfession.trim() : profession.trim()
+
+    if (role === 'professional' && !resolvedProfession) {
+      setError('Please enter your healthcare profession.')
       return
     }
 
@@ -143,8 +137,8 @@ export default function RegisterPage() {
               password,
               password_confirmation: passwordConfirm,
               phone: phone.trim() || undefined,
-              profession: profession.trim(),
-              specialization: specialization.trim() || profession,
+              profession: resolvedProfession,
+              specialization: specialization.trim() || resolvedProfession,
               license_number: licenseNumber.trim() || undefined,
               experience_years: experienceYears
                 ? Number(experienceYears)
@@ -478,6 +472,16 @@ export default function RegisterPage() {
                           </option>
                         ))}
                       </select>
+                      {profession === 'Other' && (
+                        <input
+                          type="text"
+                          required
+                          value={customProfession}
+                          onChange={(e) => setCustomProfession(e.target.value)}
+                          placeholder="Enter your profession (e.g. Chiropractor)"
+                          className="mt-2 w-full px-4 py-2.5 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                        />
+                      )}
                     </div>
 
                     <div>

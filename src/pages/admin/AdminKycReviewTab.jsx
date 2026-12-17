@@ -8,7 +8,7 @@ import {
   UserCheck,
 } from "lucide-react";
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/v1";
+import { API_BASE, getToken, unwrapList } from "../../services/api.js";
 
 const BADGE_STYLES = {
   pending_review: "bg-blue-100 text-blue-800 border-blue-200",
@@ -18,8 +18,8 @@ const BADGE_STYLES = {
   suspended: "bg-slate-200 text-slate-800 border-slate-300",
 };
 
-export default function AdminKycReviewTab({ token }) {
-  const authToken = token || localStorage.getItem("token");
+export default function AdminKycReviewTab({ token, onReviewed }) {
+  const authToken = token || getToken();
 
   const [statusFilter, setStatusFilter] = useState("pending_review");
   const [items, setItems] = useState([]);
@@ -55,7 +55,7 @@ export default function AdminKycReviewTab({ token }) {
         throw new Error(json.message || "Failed to load KYC queue.");
       }
 
-      const list = json.data || [];
+      const list = unwrapList(json);
       setItems(list);
       setSelectedId((prev) =>
         list.some((item) => item.id === prev) ? prev : list[0]?.id ?? null
@@ -143,6 +143,7 @@ export default function AdminKycReviewTab({ token }) {
 
       setFeedback("Professional accredited and approved.");
       await loadQueue(statusFilter);
+      onReviewed?.();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -181,6 +182,7 @@ export default function AdminKycReviewTab({ token }) {
       setRejectionReason("");
       setFeedback("KYC submission rejected with feedback.");
       await loadQueue(statusFilter);
+      onReviewed?.();
     } catch (err) {
       setError(err.message);
     } finally {

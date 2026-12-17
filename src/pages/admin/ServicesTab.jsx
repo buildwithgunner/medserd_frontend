@@ -81,13 +81,13 @@ export default function ServicesTab({
     <div className="space-y-8">
       <div>
         <p className="text-xs font-bold uppercase tracking-widest text-emerald-600">
-          Catalog
+          Catalog &amp; Open Coverage
         </p>
         <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
-          Services &amp; Coverage Zones
+          Services &amp; Optional Coverage Hubs
         </h1>
         <p className="mt-1.5 text-sm text-slate-500">
-          Manage service pricing and geographic coverage areas.
+          Manage service pricing and optional regional hubs. Bookings and GPS proximity work everywhere by default — no manual zone is required for Keffi or other locations.
         </p>
       </div>
 
