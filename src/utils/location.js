@@ -1,4 +1,25 @@
-// Shared geolocation, routing, ETA, and street-level reverse-geocoding helpers
+// Shared geolocation, routing, ETA, map tile, and street-level reverse-geocoding helpers
+
+const DEFAULT_CARTO_API_KEY = 'cb1_5rmz_1_6ddc6a4b17d08d87800e3b08'
+
+export function getMapTileConfig() {
+  const cartoKey = (import.meta.env.VITE_CARTO_API_KEY ?? DEFAULT_CARTO_API_KEY).trim()
+  if (cartoKey) {
+    return {
+      url: `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(
+        cartoKey
+      )}`,
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    }
+  }
+
+  return {
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }
+}
 
 const toRad = (deg) => (deg * Math.PI) / 180
 

@@ -4,6 +4,7 @@ import L from 'leaflet'
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png'
 import markerIcon from 'leaflet/dist/images/marker-icon.png'
 import markerShadow from 'leaflet/dist/images/marker-shadow.png'
+import { getMapTileConfig } from '../utils/location.js'
 
 // Fix Vite default Leaflet marker icon paths
 delete L.Icon.Default.prototype._getIconUrl
@@ -175,10 +176,7 @@ export default function NearbyProfessionalsMap({ onSelectProfessional }) {
       {/* Map */}
       <div className="h-72 sm:h-80 w-full relative z-0">
         <MapContainer center={center} zoom={13} className="h-full w-full">
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
+          <TileLayer {...getMapTileConfig()} />
           <RecenterMap center={userCoords} />
 
           {userCoords && (

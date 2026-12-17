@@ -17,6 +17,7 @@ import {
 import {
   extractLatLng,
   formatEtaFromMinutes,
+  getMapTileConfig,
   getRoadRoute,
   parseLocateGuide,
 } from '../utils/location.js'
@@ -210,10 +211,7 @@ export default function BookingDirectionsModal({
         <div className="relative h-72 sm:h-80 w-full bg-slate-100 shrink-0">
           {hasDest ? (
             <MapContainer center={[destLat, destLng]} zoom={15} className="h-full w-full z-0" zoomControl={false}>
-              <TileLayer
-                attribution="&copy; OpenStreetMap contributors &copy; CARTO"
-                url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-              />
+              <TileLayer {...getMapTileConfig()} />
               <FitRouteBounds points={boundsPoints} recenterSignal={recenterSignal} />
 
               {hasOrigin && (

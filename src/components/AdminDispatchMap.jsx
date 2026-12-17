@@ -11,6 +11,7 @@ import L from 'leaflet'
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png'
 import markerIcon from 'leaflet/dist/images/marker-icon.png'
 import markerShadow from 'leaflet/dist/images/marker-shadow.png'
+import { getMapTileConfig } from '../utils/location.js'
 
 delete L.Icon.Default.prototype._getIconUrl
 L.Icon.Default.mergeOptions({
@@ -171,10 +172,7 @@ export default function AdminDispatchMap({
 
       <div className="h-[420px] w-full overflow-hidden rounded-xl border border-slate-200">
         <MapContainer center={mapCenter} zoom={12} className="h-full w-full z-0">
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
+          <TileLayer {...getMapTileConfig()} />
           <FitBounds points={allPoints} />
 
           {showZones &&

@@ -16,6 +16,7 @@ import StatusBadge from '../../../components/common/StatusBadge.jsx'
 import {
   enrichProfessionalsWithProximity,
   formatEtaFromMinutes,
+  getMapTileConfig,
   getRoadRoute,
   isValidCoords,
   lookupStreetAddress,
@@ -425,10 +426,7 @@ export default function BookVisitTab({
                 scrollWheelZoom
                 zoomControl={false}
               >
-                <TileLayer
-                  attribution="&copy; OpenStreetMap contributors &copy; CARTO"
-                  url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-                />
+                <TileLayer {...getMapTileConfig()} />
                 <FitRouteBounds
                   points={boundsPoints}
                   fallbackCenter={fallbackCenter}
