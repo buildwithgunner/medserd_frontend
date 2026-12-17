@@ -49,6 +49,13 @@ export function extractLatLng(source) {
   return { lat, lng }
 }
 
+export function estimateTravelMinutes(distanceKm) {
+  if (distanceKm === null || distanceKm === undefined || !Number.isFinite(Number(distanceKm))) {
+    return null
+  }
+  return Math.max(3, Math.round((Number(distanceKm) / 28) * 60))
+}
+
 export function formatEtaFromMinutes(durationMin, nowMs = Date.now()) {
   if (!durationMin || !Number.isFinite(durationMin)) return '—'
   const arrival = new Date(nowMs + durationMin * 60000)
@@ -82,7 +89,7 @@ export async function getRoadRoute(fromLat, fromLng, toLat, toLng) {
 
   const fallback = {
     distanceKm: fallbackKm,
-    durationMin: fallbackKm !== null ? Math.max(3, Math.round((fallbackKm / 28) * 60)) : null,
+    durationMin: estimateTravelMinutes(fallbackKm),
     coordinates:
       isValidCoords(fLat, fLng) && isValidCoords(tLat, tLng)
         ? [
@@ -216,7 +223,7 @@ export function enrichProfessionalsWithProximity(professionals = [], patientCoor
 
       const etaMin =
         bestDist !== null
-          ? toValidNumber(prof.estimated_eta_min) ?? Math.max(3, Math.round((bestDist / 28) * 60))
+          ? toValidNumber(prof.estimated_eta_min) ?? estimateTravelMinutes(bestDist)
           : null
 
       return {

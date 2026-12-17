@@ -651,6 +651,10 @@ export default function BookVisitTab({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {rankedProfessionals.slice(0, 3).map((p) => {
                     const isSelected = String(bookingForm.professional_id) === String(p.id)
+                    const isActiveRouteTarget = displayProfessional && String(displayProfessional.id) === String(p.id) && hasCoords && activeRoute
+                    const cardDist = isActiveRouteTarget ? activeRoute.distanceKm : p._distanceKm
+                    const cardEta = isActiveRouteTarget ? activeRoute.durationMin : p._etaMin
+                    const isRoad = Boolean(isActiveRouteTarget && !activeRoute.isFallback)
                     const areaName = (p.serviceAreas || p.service_areas || [])[0]?.name
                     return (
                       <button
@@ -670,9 +674,9 @@ export default function BookVisitTab({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-xs font-bold text-slate-900">{p.name}</span>
-                          {p._distanceKm !== null && (
+                          {cardDist !== null && (
                             <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                              {p._distanceKm} km
+                              {isRoad ? `${cardDist} km` : `~${cardDist} km`}
                             </span>
                           )}
                         </div>
@@ -680,8 +684,12 @@ export default function BookVisitTab({
                           {p.specialization || p.profession || 'Clinician'}
                         </p>
                         <p className="truncate text-[10px] text-slate-500 mt-0.5">
-                          {p._etaMin ? `~${p._etaMin} min ETA` : areaName || 'Available'}
-                          {areaName && p._etaMin ? ` · ${areaName}` : ''}
+                          {cardEta
+                            ? isRoad
+                              ? `${cardEta} min drive`
+                              : `~${cardEta} min est.`
+                            : areaName || 'Available'}
+                          {areaName && cardEta ? ` · ${areaName}` : ''}
                         </p>
                       </button>
                     )
@@ -716,15 +724,20 @@ export default function BookVisitTab({
                     ? 'Select an approved clinician…'
                     : 'No approved clinicians available right now'}
                 </option>
-                {rankedProfessionals.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} — {p.specialization || p.profession || 'Clinician'}
-                    {p._distanceKm !== null ? ` · ${p._distanceKm} km (~${p._etaMin} min)` : ''}
-                    {p.hourly_rate
-                      ? ` (₦${Number(p.hourly_rate).toLocaleString()}/hr)`
-                      : ''}
-                  </option>
-                ))}
+                {rankedProfessionals.map((p) => {
+                  const isActiveTarget = displayProfessional && String(displayProfessional.id) === String(p.id) && hasCoords && activeRoute
+                  const optDist = isActiveTarget ? activeRoute.distanceKm : p._distanceKm
+                  const optEta = isActiveTarget ? activeRoute.durationMin : p._etaMin
+                  return (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {p.specialization || p.profession || 'Clinician'}
+                      {optDist !== null ? ` · ${optDist} km (~${optEta} min)` : ''}
+                      {p.hourly_rate
+                        ? ` (₦${Number(p.hourly_rate).toLocaleString()}/hr)`
+                        : ''}
+                    </option>
+                  )
+                })}
               </select>
               {bookingErrors.professional_id && (
                 <p className="mt-1 text-xs text-red-600" role="alert">
