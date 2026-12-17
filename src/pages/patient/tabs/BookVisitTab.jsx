@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import { MapPin, Navigation, LocateFixed, Search, Phone, Check } from 'lucide-react'
-import StatusBadge from '../../../components/common/StatusBadge.jsx'
+import LiveVisitTracker from '../../../components/LiveVisitTracker.jsx'
+import { ChatModal } from './BookingsTab.jsx'
 import {
   enrichProfessionalsWithProximity,
   formatEtaFromMinutes,
@@ -110,6 +111,7 @@ export default function BookVisitTab({
   const [landmarkNote, setLandmarkNote] = useState('')
   const [profQuery, setProfQuery] = useState('')
   const [showSuggestions, setShowSuggestions] = useState(false)
+  const [chatBookingId, setChatBookingId] = useState(null)
   const lookupSeqRef = useRef(0)
 
   const lat = toValidNumber(bookingForm.latitude)
@@ -264,62 +266,24 @@ export default function BookVisitTab({
   )
 
   if (bookingSuccess) {
-    const isPaying = payingBookingId === bookingSuccess.id
-    const bookedService = services.find(
-      (s) => String(s.id) === String(bookingSuccess.service_id || bookingForm.service_id)
-    )
-    const displayAmount =
-      bookingSuccess.total_amount ||
-      bookingSuccess.amount ||
-      bookedService?.base_price ||
-      FALLBACK_VISIT_PRICE
-
     return (
-      <div className="p-8 sm:p-12 text-center rounded-3xl bg-white border border-cw-border shadow-sm space-y-4 max-w-2xl mx-auto">
-        <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-3xl font-bold mx-auto">
-          ✓
-        </div>
-        <h2 className="text-2xl font-extrabold text-cw-heading">
-          Home Visit Request Submitted!
-        </h2>
-        <p className="text-sm text-cw-muted max-w-md mx-auto leading-relaxed">
-          Reference <strong>#{bookingSuccess.id}</strong> ·{' '}
-          <strong className="text-cw-heading">
-            ₦{Number(displayAmount).toLocaleString()}
-          </strong>
-        </p>
-        <div className="pt-1">
-          <StatusBadge status={bookingSuccess.status || 'pending'} />
-        </div>
-        <div className="pt-4 flex flex-wrap justify-center gap-3">
-          {onPayEscrow && bookingSuccess.id && (
-            <button
-              type="button"
-              onClick={() => onPayEscrow(bookingSuccess.id)}
-              disabled={isPaying}
-              className="px-6 py-2.5 rounded-full text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 shadow-sm transition"
-            >
-              {isPaying
-                ? 'Redirecting to Paystack…'
-                : `Pay ₦${Number(displayAmount).toLocaleString()} Escrow`}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onGoToBookings}
-            className="px-6 py-2.5 rounded-full text-xs font-bold bg-cw-primary text-white hover:bg-cw-primary-hover shadow-sm transition"
-          >
-            View My Bookings →
-          </button>
-          <button
-            type="button"
-            onClick={onResetSuccess}
-            className="px-6 py-2.5 rounded-full text-xs font-semibold border border-cw-border bg-white text-cw-heading hover:bg-cw-bg-soft transition"
-          >
-            Book Another
-          </button>
-        </div>
-      </div>
+      <>
+        <LiveVisitTracker
+          booking={bookingSuccess}
+          services={services}
+          onOpenChat={(id) => setChatBookingId(id)}
+          onPayEscrow={onPayEscrow}
+          payingBookingId={payingBookingId}
+          onGoToBookings={onGoToBookings}
+          onResetSuccess={onResetSuccess}
+        />
+        {chatBookingId && (
+          <ChatModal
+            bookingId={chatBookingId}
+            onClose={() => setChatBookingId(null)}
+          />
+        )}
+      </>
     )
   }
 
@@ -630,63 +594,7 @@ export default function BookVisitTab({
               )}
             </div>
 
-            {/* 4. Minimal Contact & Reason Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-              <div>
-                <label
-                  htmlFor="patient_phone"
-                  className="mb-1 block text-xs font-bold text-slate-700"
-                >
-                  Phone *
-                </label>
-                <input
-                  id="patient_phone"
-                  type="tel"
-                  required
-                  value={bookingForm.patient_phone}
-                  onChange={(e) =>
-                    setBookingForm({ ...bookingForm, patient_phone: e.target.value })
-                  }
-                  placeholder="+234 800 000 0000"
-                  className="w-full rounded-xl border border-cw-border bg-white px-3.5 py-2.5 text-sm text-cw-heading focus:border-cw-primary focus:outline-none"
-                />
-                {bookingErrors.patient_phone && (
-                  <p className="mt-1 text-xs text-red-600" role="alert">
-                    {bookingErrors.patient_phone[0]}
-                  </p>
-                )}
-              </div>
-
-              <div className="sm:col-span-2">
-                <label
-                  htmlFor="concern_description"
-                  className="mb-1 block text-xs font-bold text-slate-700"
-                >
-                  Symptoms / Reason for Visit *
-                </label>
-                <input
-                  id="concern_description"
-                  type="text"
-                  required
-                  value={bookingForm.concern_description}
-                  onChange={(e) =>
-                    setBookingForm({
-                      ...bookingForm,
-                      concern_description: e.target.value,
-                    })
-                  }
-                  placeholder="Briefly describe symptoms or care needed…"
-                  className="w-full rounded-xl border border-cw-border bg-white px-3.5 py-2.5 text-sm text-cw-heading focus:border-cw-primary focus:outline-none"
-                />
-                {bookingErrors.concern_description && (
-                  <p className="mt-1 text-xs text-red-600" role="alert">
-                    {bookingErrors.concern_description[0]}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* 5. Single Primary CTA + Optional Call */}
+            {/* 4. Single Primary CTA + Optional Call */}
             <div className="flex items-center gap-3">
               <button
                 type="submit"

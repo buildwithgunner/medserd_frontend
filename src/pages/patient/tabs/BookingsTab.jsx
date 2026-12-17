@@ -3,8 +3,9 @@ import { api } from '../../../services/api.js'
 import { useAuth } from '../../../context/AuthContext.jsx'
 import StatusBadge from '../../../components/common/StatusBadge.jsx'
 import EmptyState from '../../../components/common/EmptyState.jsx'
+import LiveVisitTracker from '../../../components/LiveVisitTracker.jsx'
 
-function ChatModal({ bookingId, onClose }) {
+export function ChatModal({ bookingId, onClose }) {
   const { user } = useAuth()
   const [messages, setMessages] = useState([])
   const [newMessage, setNewMessage] = useState('')
@@ -176,6 +177,7 @@ export default function BookingsTab({
   payingBookingId = null,
 }) {
   const [activeChatBookingId, setActiveChatBookingId] = useState(null)
+  const [trackingBooking, setTrackingBooking] = useState(null)
 
   return (
     <div className="space-y-6">
@@ -270,12 +272,22 @@ export default function BookingsTab({
 
                   {b.professional && (
                     <p className="text-xs text-cw-primary font-medium mt-0.5">
-                      Assigned: {b.professional.name} ({b.professional.specialization})
+                      Assigned: {b.professional.name} ({b.professional.profession || b.professional.specialization})
                     </p>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {['pending', 'confirmed'].includes(b.status) && (
+                    <button
+                      type="button"
+                      onClick={() => setTrackingBooking(b)}
+                      className="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold hover:bg-emerald-100"
+                    >
+                      📍 Track Live
+                    </button>
+                  )}
+
                   <button
                     onClick={() => setActiveChatBookingId(b.id)}
                     className="px-3 py-2 rounded-xl bg-slate-100 text-cw-heading text-xs font-bold hover:bg-cw-primary hover:text-white"
@@ -305,6 +317,31 @@ export default function BookingsTab({
               </div>
             )
           })}
+        </div>
+      )}
+
+      {trackingBooking && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-3xl space-y-2">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setTrackingBooking(null)}
+                className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-slate-800 shadow-md hover:bg-slate-100"
+              >
+                ✕ Close Map
+              </button>
+            </div>
+            <LiveVisitTracker
+              booking={trackingBooking}
+              onOpenChat={(id) => {
+                setTrackingBooking(null)
+                setActiveChatBookingId(id)
+              }}
+              onPayEscrow={onPayEscrow}
+              payingBookingId={payingBookingId}
+            />
+          </div>
         </div>
       )}
 

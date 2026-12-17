@@ -244,6 +244,8 @@ export default function PatientDashboard({
         const payload = {
           ...bookingForm,
           patient_name: (bookingForm.patient_name || user?.name || 'Patient').trim(),
+          patient_phone: (bookingForm.patient_phone || user?.phone || '').trim() || undefined,
+          concern_description: (bookingForm.concern_description || '').trim() || undefined,
           scheduled_at: bookingForm.scheduled_at || defaultScheduledAt,
           latitude:
             bookingForm.latitude !== null && bookingForm.latitude !== ''
