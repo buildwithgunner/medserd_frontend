@@ -240,8 +240,11 @@ export default function PatientDashboard({
       setBookingErrors({})
       setBookingSuccess(null)
       try {
+        const defaultScheduledAt = new Date(Date.now() + 30 * 60 * 1000).toISOString()
         const payload = {
           ...bookingForm,
+          patient_name: (bookingForm.patient_name || user?.name || 'Patient').trim(),
+          scheduled_at: bookingForm.scheduled_at || defaultScheduledAt,
           latitude:
             bookingForm.latitude !== null && bookingForm.latitude !== ''
               ? Number(bookingForm.latitude)
