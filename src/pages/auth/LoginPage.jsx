@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
 
 export default function LoginPage() {
-  const { user, login } = useAuth()
+  const { user, login, loginWithToken } = useAuth()
   const navigate = useNavigate()
 
   const [email, setEmail] = useState('')
@@ -23,6 +23,42 @@ export default function LoginPage() {
       navigate(`/${user.role}/dashboard`, { replace: true })
     }
   }, [user, navigate])
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const token = params.get('token')
+    const oauthError = params.get('error')
+
+    if (oauthError) {
+      setError(
+        oauthError === 'missing_email'
+          ? 'Google account did not provide an email address.'
+          : 'Google sign-in failed. Please try again.'
+      )
+      window.history.replaceState({}, '', '/login')
+      return
+    }
+
+    if (!token) return
+
+    let active = true
+    setBusy(true)
+    setError('')
+    window.history.replaceState({}, '', '/login')
+
+    loginWithToken(token)
+      .catch((err) => {
+        if (!active) return
+        setError(err?.message || 'Google sign-in failed. Please try again.')
+      })
+      .finally(() => {
+        if (active) setBusy(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [loginWithToken])
 
   const handleGoogleLogin = () => {
     if (busy) return
