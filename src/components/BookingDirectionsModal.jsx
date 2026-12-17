@@ -1,105 +1,128 @@
-import React, { useEffect, useState } from 'react'
-import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
+import { useEffect, useMemo, useState } from 'react'
+import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-leaflet'
 import L from 'leaflet'
-
-function toValidNumber(val) {
-  if (val === null || val === undefined || val === '') return null
-  const n = Number(val)
-  return Number.isFinite(n) ? n : null
-}
-
-function isValidCoords(lat, lng) {
-  return (
-    lat !== null &&
-    lng !== null &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lng) <= 180 &&
-    !(lat === 0 && lng === 0)
-  )
-}
-
-// Straight-line distance (Haversine) in kilometers
-function getStraightLineKm(lat1, lon1, lat2, lon2) {
-  const toRad = (deg) => (deg * Math.PI) / 180
-  const R = 6371 // Earth radius in km
-
-  const dLat = toRad(lat2 - lat1)
-  const dLon = toRad(lon2 - lon1)
-
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-  return Number((R * c).toFixed(1))
-}
-
-const patientIcon = L.divIcon({
-  className: '',
-  html: `<div style="width:18px;height:18px;border-radius:9999px;background:#e11d48;border:3px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,.35);"></div>`,
-  iconSize: [18, 18],
-  iconAnchor: [9, 9],
-})
+import { Navigation, Clock, MapPin, X, Copy, Check } from 'lucide-react'
+import { extractLatLng, formatEtaFromMinutes, getRoadRoute } from '../utils/location.js'
 
 const clinicianIcon = L.divIcon({
   className: '',
-  html: `<div style="width:16px;height:16px;border-radius:9999px;background:#0284c7;border:3px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,.35);"></div>`,
-  iconSize: [16, 16],
-  iconAnchor: [8, 8],
+  html: `<div style="background:#0f172a;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">You</div>`,
+  iconSize: [42, 26],
+  iconAnchor: [21, 13],
 })
 
-function FitMapView({ bookingPos, clinicianPos }) {
+const patientIcon = L.divIcon({
+  className: '',
+  html: `<div style="background:#ea580c;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">Patient</div>`,
+  iconSize: [58, 26],
+  iconAnchor: [29, 13],
+})
+
+function FitRouteBounds({ points }) {
   const map = useMap()
 
   useEffect(() => {
     const timer = setTimeout(() => {
       map.invalidateSize()
-      if (bookingPos && clinicianPos) {
-        map.fitBounds([bookingPos, clinicianPos], { padding: [45, 45], maxZoom: 15 })
-      } else if (bookingPos) {
-        map.setView(bookingPos, 15)
+      if (points.length >= 2) {
+        map.fitBounds(points, { padding: [36, 36], maxZoom: 15 })
+      } else if (points.length === 1) {
+        map.setView(points[0], 15)
       }
-    }, 120)
+    }, 100)
 
     return () => clearTimeout(timer)
-  }, [map, bookingPos, clinicianPos])
+  }, [map, points])
 
   return null
 }
 
-export default function BookingDirectionsModal({ booking, clinicianLocation, onClose }) {
+export default function BookingDirectionsModal({
+  isOpen = true,
+  onClose,
+  booking,
+  clinicianCoords,
+  clinicianLocation,
+}) {
+  const propOrigin = useMemo(
+    () => extractLatLng(clinicianCoords || clinicianLocation),
+    [clinicianCoords, clinicianLocation]
+  )
+
+  const [geoOrigin, setGeoOrigin] = useState(null)
+  const [route, setRoute] = useState(null)
+  const [etaLabel, setEtaLabel] = useState('—')
   const [copied, setCopied] = useState(false)
 
-  if (!booking) return null
+  const liveCoords = propOrigin || geoOrigin
 
-  const bLat = toValidNumber(booking.latitude ?? booking.lat)
-  const bLng = toValidNumber(booking.longitude ?? booking.lng)
-  const hasBookingCoords = isValidCoords(bLat, bLng)
-  const bookingPos = hasBookingCoords ? [bLat, bLng] : null
+  const destCoords = useMemo(() => extractLatLng(booking), [booking])
+  const hasDest = destCoords !== null
+  const destLat = destCoords?.lat ?? null
+  const destLng = destCoords?.lng ?? null
 
-  const cLat = toValidNumber(clinicianLocation?.latitude ?? clinicianLocation?.lat)
-  const cLng = toValidNumber(clinicianLocation?.longitude ?? clinicianLocation?.lng)
-  const hasClinicianCoords = isValidCoords(cLat, cLng)
-  const clinicianPos = hasClinicianCoords ? [cLat, cLng] : null
+  useEffect(() => {
+    if (!isOpen || propOrigin) return
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) =>
+          setGeoOrigin({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          }),
+        () => {},
+        { enableHighAccuracy: true, timeout: 8000 }
+      )
+    }
+  }, [isOpen, propOrigin])
+
+  useEffect(() => {
+    let active = true
+    if (!isOpen || !hasDest || liveCoords?.lat == null || liveCoords?.lng == null) {
+      return () => {
+        active = false
+      }
+    }
+
+    getRoadRoute(liveCoords.lat, liveCoords.lng, destLat, destLng).then((res) => {
+      if (!active) return
+      setRoute(res)
+      setEtaLabel(formatEtaFromMinutes(res.durationMin))
+    })
+
+    return () => {
+      active = false
+    }
+  }, [isOpen, hasDest, liveCoords, destLat, destLng])
+
+  const hasOrigin = liveCoords?.lat != null && liveCoords?.lng != null
+  const activeRoute = hasOrigin ? route : null
+  const activeEta = hasOrigin ? etaLabel : '—'
+
+  const boundsPoints = useMemo(() => {
+    if (activeRoute?.coordinates?.length > 1) return activeRoute.coordinates
+    return [
+      ...(hasOrigin ? [[Number(liveCoords.lat), Number(liveCoords.lng)]] : []),
+      ...(hasDest ? [[destLat, destLng]] : []),
+    ]
+  }, [activeRoute, hasOrigin, liveCoords, hasDest, destLat, destLng])
+
+  if (!isOpen || !booking) return null
 
   const fullAddress = [booking.address, booking.city, booking.state].filter(Boolean).join(', ')
-
-  // Calculate straight-line distance
-  const distanceKm =
-    bookingPos && clinicianPos
-      ? getStraightLineKm(clinicianPos[0], clinicianPos[1], bookingPos[0], bookingPos[1])
-      : null
-
-  const copyText = hasBookingCoords
-    ? `${fullAddress ? `${fullAddress} — ` : ''}${bLat}, ${bLng}`
+  const copyText = hasDest
+    ? `${fullAddress ? `${fullAddress} — ` : ''}${destLat.toFixed(5)}, ${destLng.toFixed(5)}`
     : fullAddress
 
-  const destinationParam = hasBookingCoords
-    ? `${bLat},${bLng}`
-    : encodeURIComponent(fullAddress || '')
-
-  const originParam = hasClinicianCoords ? `&origin=${cLat},${cLng}` : ''
-  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${destinationParam}`
+  const mapsUrl = hasDest
+    ? hasOrigin
+      ? `https://www.google.com/maps/dir/?api=1&origin=${liveCoords.lat},${liveCoords.lng}&destination=${destLat},${destLng}&travelmode=driving`
+      : `https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`
+    : fullAddress
+    ? `https://www.google.com/maps/dir/?api=1${
+        hasOrigin ? `&origin=${liveCoords.lat},${liveCoords.lng}` : ''
+      }&destination=${encodeURIComponent(fullAddress)}&travelmode=driving`
+    : null
 
   const handleCopy = async () => {
     if (!copyText) return
@@ -113,126 +136,137 @@ export default function BookingDirectionsModal({ booking, clinicianLocation, onC
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs">
+      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl">
+        {/* Top Header */}
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <div>
-            <h3 className="text-base font-bold text-slate-900">
-              Booking Location · #{booking.id}
-            </h3>
+            <h3 className="text-base font-bold text-slate-900">Visit Route &amp; Directions</h3>
             <p className="text-xs text-slate-500">
-              {fullAddress || 'Address not provided'}
-              {hasBookingCoords ? ` (${bLat.toFixed(5)}, ${bLng.toFixed(5)})` : ''}
+              {booking.patient_name || booking.patient?.name || 'Patient Visit'}
+              {booking.id ? ` · Booking #${booking.id}` : ''}
             </p>
-
-            {/* Distance */}
-            {distanceKm !== null && (
-              <p className="mt-1 text-xs font-semibold text-sky-700">
-                ≈ {distanceKm} km away (straight-line)
-              </p>
-            )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg px-2.5 py-1 text-sm font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+            aria-label="Close directions"
           >
-            ✕
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Map */}
-        <div className="h-80 w-full bg-slate-100">
-          {bookingPos ? (
-            <MapContainer
-              center={bookingPos}
-              zoom={15}
-              className="h-full w-full z-0"
-              scrollWheelZoom
-            >
+        {/* Map Section */}
+        <div className="relative h-64 sm:h-72 w-full bg-slate-100 shrink-0">
+          {hasDest ? (
+            <MapContainer center={[destLat, destLng]} zoom={14} className="h-full w-full z-0">
               <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                attribution="&copy; OpenStreetMap contributors"
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              <FitMapView bookingPos={bookingPos} clinicianPos={clinicianPos} />
-
-              <Marker position={bookingPos} icon={patientIcon}>
-                <Popup>
-                  <strong>Patient Location</strong>
-                  <br />
-                  {fullAddress || `${bLat}, ${bLng}`}
-                </Popup>
+              <FitRouteBounds points={boundsPoints} />
+              {hasOrigin && (
+                <Marker
+                  position={[Number(liveCoords.lat), Number(liveCoords.lng)]}
+                  icon={clinicianIcon}
+                >
+                  <Popup>Your current location</Popup>
+                </Marker>
+              )}
+              <Marker position={[destLat, destLng]} icon={patientIcon}>
+                <Popup>{fullAddress || 'Patient pinned location'}</Popup>
               </Marker>
-
-              {clinicianPos && (
-                <>
-                  <Marker position={clinicianPos} icon={clinicianIcon}>
-                    <Popup>
-                      <strong>Your Location</strong>
-                      <br />
-                      {cLat.toFixed(5)}, {cLng.toFixed(5)}
-                    </Popup>
-                  </Marker>
-                  <Polyline
-                    positions={[clinicianPos, bookingPos]}
-                    pathOptions={{ color: '#0284c7', weight: 3, dashArray: '6 6' }}
-                  />
-                </>
+              {activeRoute?.coordinates?.length > 1 && (
+                <Polyline
+                  positions={activeRoute.coordinates}
+                  pathOptions={{
+                    color: '#ea580c',
+                    weight: 5,
+                    opacity: 0.9,
+                    dashArray: activeRoute.isFallback ? '8 8' : undefined,
+                  }}
+                />
               )}
             </MapContainer>
           ) : (
-            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-              <p className="text-sm font-semibold text-slate-700">
-                No GPS coordinates saved for this booking
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                You can still copy the text address or open Google Maps to search by address.
-              </p>
+            <div className="flex h-full flex-col items-center justify-center p-6 text-center text-sm text-slate-500">
+              <p className="font-semibold text-slate-700">No GPS coordinates saved on this booking yet.</p>
+              {fullAddress && (
+                <p className="mt-1 text-xs text-slate-500">
+                  You can still navigate using the address below.
+                </p>
+              )}
             </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
-          <div className="flex items-center gap-4 text-xs text-slate-600">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-rose-600" />
-              Patient pin
-            </span>
-            {clinicianPos && (
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-sky-600" />
-                Your pin
-              </span>
-            )}
-            {distanceKm !== null && (
-              <span className="font-semibold text-sky-700">≈ {distanceKm} km</span>
+        {/* Bottom Summary & Action Card (Bolt-style hierarchy) */}
+        <div className="space-y-4 overflow-y-auto p-5">
+          <div className="grid grid-cols-3 gap-2.5 rounded-2xl border border-slate-100 bg-slate-50 p-3 text-center">
+            <div>
+              <p className="text-[11px] uppercase tracking-wide text-slate-400">Travel Time</p>
+              <p className="mt-0.5 text-sm font-bold text-slate-900">
+                {activeRoute?.durationMin != null ? `${activeRoute.durationMin} min` : '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wide text-slate-400">Distance</p>
+              <p className="mt-0.5 text-sm font-bold text-slate-900">
+                {activeRoute?.distanceKm != null ? `${activeRoute.distanceKm} km` : '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wide text-slate-400">Est. Arrival</p>
+              <p className="mt-0.5 text-sm font-bold text-orange-600">{activeEta}</p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 text-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2 text-slate-700">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" />
+                <span>{fullAddress || 'Address not provided'}</span>
+              </div>
+              {copyText && (
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> Copy
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+            {hasDest && (
+              <div className="flex items-center gap-2 pl-6 text-xs text-slate-400">
+                <Clock className="h-3.5 w-3.5" />
+                <span>
+                  GPS: {destLat.toFixed(5)}, {destLng.toFixed(5)}
+                </span>
+              </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {copyText && (
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                {copied ? 'Copied!' : 'Copy Address'}
-              </button>
-            )}
-
-            {(hasBookingCoords || fullAddress) && (
-              <a
-                href={googleMapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded-full bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-700"
-              >
-                Open in Google Maps ↗
-              </a>
-            )}
-          </div>
+          {mapsUrl && (
+            <a
+              href={mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-orange-700"
+            >
+              <Navigation className="h-4 w-4" />
+              Start Navigation in Google Maps
+            </a>
+          )}
         </div>
       </div>
     </div>

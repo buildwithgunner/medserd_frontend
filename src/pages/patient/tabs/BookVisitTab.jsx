@@ -1,45 +1,54 @@
-import { useState, useEffect } from 'react'
-import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet'
+import { useState, useEffect, useMemo, useRef } from 'react'
+import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
+import { MapPin, Navigation, Clock, LocateFixed, Search, Stethoscope } from 'lucide-react'
 import StatusBadge from '../../../components/common/StatusBadge.jsx'
+import {
+  extractLatLng,
+  formatEtaFromMinutes,
+  getRoadRoute,
+  isValidCoords,
+  lookupStreetAddress,
+  toValidNumber,
+} from '../../../utils/location.js'
 
-const DEFAULT_CENTER = [9.0765, 7.3986] // Abuja fallback
+const DEFAULT_HUB = {
+  lat: 9.0765,
+  lng: 7.3986,
+  label: 'Service Base (Abuja Hub)',
+}
 
-const pinIcon = L.divIcon({
+const originIcon = L.divIcon({
   className: '',
-  html: `<div style="width:20px;height:20px;border-radius:9999px;background:#e11d48;border:3px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,.35);"></div>`,
-  iconSize: [20, 20],
-  iconAnchor: [10, 10],
+  html: `<div style="background:#0f172a;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">Start</div>`,
+  iconSize: [48, 26],
+  iconAnchor: [24, 13],
 })
 
-function toNum(v) {
-  if (v === null || v === undefined || v === '') return null
-  const n = Number(v)
-  return Number.isFinite(n) ? n : null
-}
+const homePinIcon = L.divIcon({
+  className: '',
+  html: `<div style="background:#ea580c;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">Home Pin</div>`,
+  iconSize: [74, 26],
+  iconAnchor: [37, 13],
+})
 
-function isValidLatLng(lat, lng) {
-  return (
-    lat !== null &&
-    lng !== null &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lng) <= 180 &&
-    !(lat === 0 && lng === 0)
-  )
-}
-
-function MapSync({ center, showMap }) {
+function FitRouteBounds({ points, fallbackCenter, showMap }) {
   const map = useMap()
 
   useEffect(() => {
-    const t = setTimeout(() => {
+    if (!showMap) return
+    const timer = setTimeout(() => {
       map.invalidateSize()
-      if (center && isValidLatLng(center[0], center[1])) {
-        map.setView(center, Math.max(map.getZoom(), 15))
+      if (points.length >= 2) {
+        map.fitBounds(points, { padding: [40, 40], maxZoom: 15 })
+      } else if (points.length === 1) {
+        map.setView(points[0], 15)
+      } else if (fallbackCenter) {
+        map.setView(fallbackCenter, 12)
       }
     }, 100)
-    return () => clearTimeout(t)
-  }, [map, center, showMap])
+    return () => clearTimeout(timer)
+  }, [map, points, fallbackCenter, showMap])
 
   return null
 }
@@ -51,6 +60,37 @@ function ClickToPick({ onPick }) {
     },
   })
   return null
+}
+
+function resolveOriginInfo(selectedProfessional) {
+  const profCoords = extractLatLng(selectedProfessional)
+  if (profCoords) {
+    return {
+      ...profCoords,
+      label: selectedProfessional?.name || 'Clinician',
+      sourceType: 'clinician',
+    }
+  }
+
+  const areas =
+    selectedProfessional?.serviceAreas ||
+    selectedProfessional?.service_areas ||
+    []
+  for (const area of areas) {
+    const areaCoords = extractLatLng(area)
+    if (areaCoords) {
+      return {
+        ...areaCoords,
+        label: area.name ? `${area.name} Base` : 'Service Base',
+        sourceType: 'area',
+      }
+    }
+  }
+
+  return {
+    ...DEFAULT_HUB,
+    sourceType: 'hub',
+  }
 }
 
 export default function BookVisitTab({
@@ -71,50 +111,94 @@ export default function BookVisitTab({
   const [locStatus, setLocStatus] = useState(null)
   const [locLoading, setLocLoading] = useState(false)
   const [geocoding, setGeocoding] = useState(false)
+  const [routeInfo, setRouteInfo] = useState(null)
+  const [etaLabel, setEtaLabel] = useState('—')
+  const [minDateTime] = useState(() =>
+    new Date(Date.now() + 30 * 60 * 1000).toISOString().slice(0, 16)
+  )
+  const lookupSeqRef = useRef(0)
 
-  const lat = toNum(bookingForm.latitude)
-  const lng = toNum(bookingForm.longitude)
-  const hasCoords = isValidLatLng(lat, lng)
-  const activeCenter = hasCoords ? [lat, lng] : DEFAULT_CENTER
+  const lat = toValidNumber(bookingForm.latitude)
+  const lng = toValidNumber(bookingForm.longitude)
+  const hasCoords = isValidCoords(lat, lng)
 
-  const setCoordinates = (newLat, newLng, statusMsg = '') => {
+  const selectedProfessional = useMemo(
+    () =>
+      professionals.find(
+        (p) => String(p.id) === String(bookingForm.professional_id)
+      ) || null,
+    [professionals, bookingForm.professional_id]
+  )
+
+  const selectedService = useMemo(
+    () =>
+      services.find((s) => String(s.id) === String(bookingForm.service_id)) ||
+      null,
+    [services, bookingForm.service_id]
+  )
+
+  // Origin: selected clinician GPS -> clinician service area GPS -> fallback service hub
+  const originInfo = useMemo(
+    () => resolveOriginInfo(selectedProfessional),
+    [selectedProfessional]
+  )
+
+  const originCoords = originInfo
+
+  useEffect(() => {
+    let active = true
+    if (!hasCoords || !originCoords) {
+      return () => {
+        active = false
+      }
+    }
+
+    getRoadRoute(originCoords.lat, originCoords.lng, lat, lng).then((res) => {
+      if (!active) return
+      setRouteInfo(res)
+      setEtaLabel(formatEtaFromMinutes(res.durationMin))
+    })
+
+    return () => {
+      active = false
+    }
+  }, [hasCoords, originCoords, lat, lng])
+
+  const updatePinAndLookupAddress = async (newLat, newLng, prefixMsg = '') => {
+    const seq = ++lookupSeqRef.current
+    const fixedLat = Number(newLat.toFixed(6))
+    const fixedLng = Number(newLng.toFixed(6))
+
     setBookingForm((prev) => ({
       ...prev,
-      latitude: Number(newLat.toFixed(6)),
-      longitude: Number(newLng.toFixed(6)),
+      latitude: fixedLat,
+      longitude: fixedLng,
     }))
-    if (statusMsg) setLocStatus({ type: 'ok', text: statusMsg })
-  }
-
-  const lookupAddressFromCoords = async (rLat, rLng) => {
-  try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-      rLat
-    )}&lon=${encodeURIComponent(rLng)}&zoom=18&addressdetails=1`
-
-    const res = await fetch(url, {
-      headers: { 'Accept-Language': 'en' },
+    setLocStatus({
+      type: 'info',
+      text: `${prefixMsg ? `${prefixMsg} ` : ''}Looking up street address…`,
     })
-    if (!res.ok) return null
 
-    const data = await res.json()
-    const a = data.address || {}
+    const resolvedAddress = await lookupStreetAddress(fixedLat, fixedLng)
+    if (seq !== lookupSeqRef.current) return
 
-    // Prefer street-level details when available
-    const parts = [
-      a.house_number,
-      a.road || a.pedestrian || a.footway || a.path,
-      a.neighbourhood || a.suburb || a.quarter || a.residential || a.hamlet,
-      a.city || a.town || a.village || a.county,
-      a.state,
-    ].filter(Boolean)
-
-    // Use the more detailed version if we have enough parts, otherwise fall back
-    return parts.length >= 2 ? parts.join(', ') : data.display_name || null
-  } catch {
-    return null
+    if (resolvedAddress) {
+      setBookingForm((prev) => ({
+        ...prev,
+        address: resolvedAddress,
+      }))
+      setLocStatus({
+        type: 'ok',
+        text: `${prefixMsg ? `${prefixMsg} ` : ''}Street address updated. Edit below to add house or landmark details.`,
+      })
+    } else {
+      setLocStatus({
+        type: 'ok',
+        text: `${prefixMsg ? `${prefixMsg} ` : ''}Pin saved. Type or refine your street & landmark below.`,
+      })
+    }
   }
-}
+
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
       setLocStatus({
@@ -134,29 +218,11 @@ export default function BookVisitTab({
         const gLng = pos.coords.longitude
         const accuracy = Math.round(pos.coords.accuracy || 0)
 
-        setCoordinates(
+        await updatePinAndLookupAddress(
           gLat,
           gLng,
-          `GPS pinned (±${accuracy}m accuracy). Looking up address…`
+          `GPS pinned (±${accuracy}m accuracy).`
         )
-
-        const resolvedAddress = await lookupAddressFromCoords(gLat, gLng)
-        if (resolvedAddress) {
-          setBookingForm((prev) => ({
-            ...prev,
-            address: resolvedAddress,
-          }))
-          setLocStatus({
-            type: 'ok',
-            text: `GPS pinned (±${accuracy}m) & address updated. Drag pin to fine-tune.`,
-          })
-        } else {
-          setLocStatus({
-            type: 'ok',
-            text: `GPS pinned (±${accuracy}m). No street name found automatically—edit address or drag pin if needed.`,
-          })
-        }
-
         setLocLoading(false)
       },
       (err) => {
@@ -196,36 +262,49 @@ export default function BookVisitTab({
       if (Array.isArray(results) && results.length > 0) {
         const foundLat = Number(results[0].lat)
         const foundLng = Number(results[0].lon)
-        setCoordinates(
-          foundLat,
-          foundLng,
-          'Pin placed from address search. Drag the pin if you need a more exact spot.'
-        )
+        setBookingForm((prev) => ({
+          ...prev,
+          latitude: Number(foundLat.toFixed(6)),
+          longitude: Number(foundLng.toFixed(6)),
+        }))
+        setLocStatus({
+          type: 'ok',
+          text: 'Pin placed from address search. Drag the Home Pin if you need an exact entrance spot.',
+        })
       } else {
         setLocStatus({
           type: 'err',
-          text: 'Address not found on map. Click directly on the map below to drop your pin.',
+          text: 'Address not found on map. Click directly on the map to drop your Home Pin.',
         })
       }
     } catch {
       setLocStatus({
         type: 'err',
-        text: 'Map lookup failed. Click on the map below to set your pin manually.',
+        text: 'Map lookup failed. Click on the map to set your Home Pin manually.',
       })
     } finally {
       setGeocoding(false)
     }
   }
 
+  const boundsPoints = useMemo(() => {
+    if (!hasCoords) return []
+    if (routeInfo?.coordinates?.length > 1) return routeInfo.coordinates
+    return [
+      [originCoords.lat, originCoords.lng],
+      [lat, lng],
+    ]
+  }, [hasCoords, routeInfo, originCoords, lat, lng])
+
   if (bookingSuccess) {
     const isPaying = payingBookingId === bookingSuccess.id
-    const selectedService = services.find(
+    const bookedService = services.find(
       (s) => String(s.id) === String(bookingSuccess.service_id || bookingForm.service_id)
     )
     const displayAmount =
       bookingSuccess.total_amount ||
       bookingSuccess.amount ||
-      selectedService?.base_price ||
+      bookedService?.base_price ||
       15000
 
     return (
@@ -280,324 +359,425 @@ export default function BookVisitTab({
   }
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 max-w-4xl">
       <header>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-cw-heading tracking-tight">
           Request a Home Medical Visit
         </h1>
         <p className="text-sm text-cw-muted mt-1">
-          Select a verified clinical practitioner, specify your location, and
-          describe your health concern.
+          Pin your location to preview clinician dispatch route &amp; ETA, then confirm your visit request.
         </p>
       </header>
 
-      <form
-        onSubmit={onSubmit}
-        className="p-6 sm:p-8 rounded-3xl bg-white border border-cw-border shadow-xs space-y-5"
-        noValidate
-      >
-        {/* Professional + Service */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label
-              htmlFor="professional_id"
-              className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5"
-            >
-              Assigned Professional *
-            </label>
-            <select
-              id="professional_id"
-              required
-              value={bookingForm.professional_id}
-              onChange={(e) =>
-                setBookingForm({ ...bookingForm, professional_id: e.target.value })
-              }
-              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-            >
-              <option value="">Select an approved clinician…</option>
-              {professionals.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — {p.specialization}
-                  {p.hourly_rate
-                    ? ` (₦${Number(p.hourly_rate).toLocaleString()}/hr)`
-                    : ''}
-                </option>
-              ))}
-            </select>
-            {bookingErrors.professional_id && (
-              <p className="text-xs text-red-600 mt-1" role="alert">
-                {bookingErrors.professional_id[0]}
-              </p>
-            )}
-          </div>
+      <form onSubmit={onSubmit} className="space-y-5" noValidate>
+        {/* TOP BOLT-STYLE ROUTE & LOCATION CARD */}
+        <section className="overflow-hidden rounded-3xl border border-cw-border bg-white shadow-sm">
+          {/* Top Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-50 text-orange-600">
+                <Navigation className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Dispatch Route &amp; Home Pin
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  From: <span className="font-semibold text-slate-700">{originInfo.label}</span> → To:{' '}
+                  <span className="font-semibold text-orange-600">
+                    {hasCoords ? 'Your Home Pin' : 'Tap map or Use Current Location'}
+                  </span>
+                </p>
+              </div>
+            </div>
 
-          <div>
-            <label
-              htmlFor="service_id"
-              className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5"
-            >
-              Medical Service / Category
-            </label>
-            <select
-              id="service_id"
-              value={bookingForm.service_id}
-              onChange={(e) =>
-                setBookingForm({ ...bookingForm, service_id: e.target.value })
-              }
-              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-            >
-              <option value="">Select a category (optional)…</option>
-              {services.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name || s.title}
-                  {s.base_price
-                    ? ` — ₦${Number(s.base_price).toLocaleString()}`
-                    : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Date & Time */}
-        <div>
-          <label
-            htmlFor="scheduled_at"
-            className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5"
-          >
-            Preferred Date & Time *
-          </label>
-          <input
-            id="scheduled_at"
-            type="datetime-local"
-            required
-            min={new Date(Date.now() + 30 * 60 * 1000).toISOString().slice(0, 16)}
-            value={bookingForm.scheduled_at}
-            onChange={(e) =>
-              setBookingForm({ ...bookingForm, scheduled_at: e.target.value })
-            }
-            className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-          />
-          {bookingErrors.scheduled_at && (
-            <p className="text-xs text-red-600 mt-1" role="alert">
-              {bookingErrors.scheduled_at[0]}
-            </p>
-          )}
-        </div>
-
-        {/* Patient name + phone */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label
-              htmlFor="patient_name"
-              className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5"
-            >
-              Patient Full Name *
-            </label>
-            <input
-              id="patient_name"
-              type="text"
-              required
-              value={bookingForm.patient_name}
-              onChange={(e) =>
-                setBookingForm({ ...bookingForm, patient_name: e.target.value })
-              }
-              placeholder="e.g. John Doe"
-              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-            />
-            {bookingErrors.patient_name && (
-              <p className="text-xs text-red-600 mt-1" role="alert">
-                {bookingErrors.patient_name[0]}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="patient_phone"
-              className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5"
-            >
-              Contact Phone Number *
-            </label>
-            <input
-              id="patient_phone"
-              type="tel"
-              required
-              value={bookingForm.patient_phone}
-              onChange={(e) =>
-                setBookingForm({ ...bookingForm, patient_phone: e.target.value })
-              }
-              placeholder="+234 800 000 0000"
-              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-            />
-            {bookingErrors.patient_phone && (
-              <p className="text-xs text-red-600 mt-1" role="alert">
-                {bookingErrors.patient_phone[0]}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Address + GPS / Map Pin Picker */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="address"
-              className="block text-xs font-bold text-cw-heading uppercase tracking-wider"
-            >
-              Visit Residential Address *
-            </label>
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleUseCurrentLocation}
                 disabled={locLoading}
-                className="px-3 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-[11px] font-bold text-orange-700 hover:bg-orange-100 disabled:opacity-60"
               >
-                {locLoading ? 'Getting GPS…' : '📍 Use Current Location'}
+                <LocateFixed className="h-3.5 w-3.5" />
+                {locLoading ? 'Getting GPS…' : 'Use Current Location'}
               </button>
               <button
                 type="button"
                 onClick={handleLocateAddress}
                 disabled={geocoding}
-                className="px-3 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-cw-heading border border-cw-border hover:bg-slate-200 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
               >
-                {geocoding ? 'Locating…' : '🔎 Find on Map'}
+                <Search className="h-3.5 w-3.5" />
+                {geocoding ? 'Locating…' : 'Find on Map'}
               </button>
               <button
                 type="button"
                 onClick={() => setShowMap((v) => !v)}
-                className="px-3 py-1 rounded-full text-[11px] font-semibold text-cw-muted hover:text-cw-heading"
+                className="rounded-full px-3 py-1.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
               >
                 {showMap ? 'Hide Map' : 'Show Map'}
               </button>
             </div>
           </div>
 
-          <input
-            id="address"
-            type="text"
-            required
-            value={bookingForm.address}
-            onChange={(e) =>
-              setBookingForm({ ...bookingForm, address: e.target.value })
-            }
-            placeholder="Apartment, building number, street, and district"
-            className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-          />
-
-          {bookingErrors.address && (
-            <p className="text-xs text-red-600 mt-1" role="alert">
-              {bookingErrors.address[0]}
-            </p>
-          )}
-
-          {locStatus && (
-            <p
-              className={`text-xs ${
-                locStatus.type === 'err'
-                  ? 'text-red-600'
-                  : locStatus.type === 'ok'
-                  ? 'text-emerald-700'
-                  : 'text-cw-muted'
-              }`}
-            >
-              {locStatus.text}
-            </p>
-          )}
-
+          {/* Interactive Route Map */}
           {showMap && (
-            <div className="rounded-2xl overflow-hidden border border-cw-border bg-slate-100">
-              <div className="h-60 w-full">
-                <MapContainer
-                  center={activeCenter}
-                  zoom={hasCoords ? 15 : 12}
-                  className="h-full w-full z-0"
-                  scrollWheelZoom
-                >
-                  <TileLayer
-                    attribution="&copy; OpenStreetMap contributors"
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            <div className="relative h-64 sm:h-72 w-full bg-slate-100">
+              <MapContainer
+                center={hasCoords ? [lat, lng] : [originCoords.lat, originCoords.lng]}
+                zoom={hasCoords ? 14 : 12}
+                className="h-full w-full z-0"
+                scrollWheelZoom
+              >
+                <TileLayer
+                  attribution="&copy; OpenStreetMap contributors"
+                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                />
+                <FitRouteBounds
+                  points={boundsPoints}
+                  fallbackCenter={[originCoords.lat, originCoords.lng]}
+                  showMap={showMap}
+                />
+                <ClickToPick
+                  onPick={(pLat, pLng) =>
+                    updatePinAndLookupAddress(pLat, pLng, 'Home Pin placed.')
+                  }
+                />
+
+                {/* Origin Marker (Clinician / Service Base) */}
+                <Marker position={[originCoords.lat, originCoords.lng]} icon={originIcon}>
+                  <Popup>
+                    <strong>{originInfo.label}</strong>
+                    <br />
+                    Dispatch origin
+                  </Popup>
+                </Marker>
+
+                {/* Destination Marker (Patient Home Pin) */}
+                {hasCoords && (
+                  <Marker
+                    position={[lat, lng]}
+                    icon={homePinIcon}
+                    draggable
+                    eventHandlers={{
+                      dragend(e) {
+                        const markerPos = e.target.getLatLng()
+                        updatePinAndLookupAddress(
+                          markerPos.lat,
+                          markerPos.lng,
+                          'Home Pin moved.'
+                        )
+                      },
+                    }}
+                  >
+                    <Popup>{bookingForm.address || 'Your pinned location'}</Popup>
+                  </Marker>
+                )}
+
+                {/* Route Line */}
+                {hasCoords && routeInfo?.coordinates?.length > 1 && (
+                  <Polyline
+                    positions={routeInfo.coordinates}
+                    pathOptions={{
+                      color: '#ea580c',
+                      weight: 5,
+                      opacity: 0.9,
+                      dashArray: routeInfo.isFallback ? '8 8' : undefined,
+                    }}
                   />
-                  <MapSync center={hasCoords ? [lat, lng] : null} showMap={showMap} />
-                  <ClickToPick
-                    onPick={(pLat, pLng) =>
-                      setCoordinates(
-                        pLat,
-                        pLng,
-                        `Pin set to ${pLat.toFixed(5)}, ${pLng.toFixed(5)}`
-                      )
-                    }
-                  />
-                  {hasCoords && (
-                    <Marker
-                      position={[lat, lng]}
-                      icon={pinIcon}
-                      draggable
-                      eventHandlers={{
-                        dragend(e) {
-                          const markerPos = e.target.getLatLng()
-                          setCoordinates(
-                            markerPos.lat,
-                            markerPos.lng,
-                            `Pin moved to ${markerPos.lat.toFixed(5)}, ${markerPos.lng.toFixed(5)}`
-                          )
-                        },
-                      }}
-                    />
-                  )}
-                </MapContainer>
-              </div>
-              <div className="px-3.5 py-2 bg-slate-50 border-t border-cw-border flex flex-wrap items-center justify-between gap-2 text-[11px] text-cw-muted">
-                <span>
-                  Click anywhere on the map or drag the pin to mark the exact entrance.
+                )}
+              </MapContainer>
+            </div>
+          )}
+
+          {/* Address Input + Route/ETA Strip */}
+          <div className="space-y-3 p-5">
+            {originCoords && hasCoords && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-orange-50/70 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">
+                  <span>~{routeInfo?.distanceKm ?? '—'} km</span>
+                  <span>•</span>
+                  <span>~{routeInfo?.durationMin ?? '—'} min est. travel</span>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1 text-orange-700">
+                    <Clock className="h-3.5 w-3.5" />
+                    ETA {etaLabel}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] text-slate-600">
+                  Pin: {lat.toFixed(5)}, {lng.toFixed(5)}
                 </span>
-                <span className="font-mono text-cw-heading">
-                  {hasCoords
-                    ? `${lat.toFixed(5)}, ${lng.toFixed(5)}`
-                    : 'No pin dropped yet'}
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="address"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cw-heading"
+              >
+                <MapPin className="h-3.5 w-3.5 text-orange-600" />
+                Visit Street Address &amp; Landmark Notes *
+              </label>
+              <input
+                id="address"
+                type="text"
+                required
+                value={bookingForm.address}
+                onChange={(e) =>
+                  setBookingForm({ ...bookingForm, address: e.target.value })
+                }
+                placeholder="Street name, house/flat number, compound or nearest landmark"
+                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Click the map or drag the orange Home Pin to adjust. You can edit the address above to add gate, flat, or landmark notes.
+              </p>
+              {bookingErrors.address && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {bookingErrors.address[0]}
+                </p>
+              )}
+              {locStatus && (
+                <p
+                  className={`mt-1 text-xs ${
+                    locStatus.type === 'err'
+                      ? 'text-red-600'
+                      : locStatus.type === 'ok'
+                      ? 'text-emerald-700'
+                      : 'text-cw-muted'
+                  }`}
+                >
+                  {locStatus.text}
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* BOTTOM BOOKING DETAILS + SUMMARY + PRIMARY ACTION CARD */}
+        <section className="space-y-5 rounded-3xl border border-cw-border bg-white p-5 sm:p-7 shadow-sm">
+          {/* Professional + Service */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="professional_id"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-cw-heading"
+              >
+                Assigned Professional *
+              </label>
+              <select
+                id="professional_id"
+                required
+                value={bookingForm.professional_id}
+                onChange={(e) =>
+                  setBookingForm({ ...bookingForm, professional_id: e.target.value })
+                }
+                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+              >
+                <option value="">Select an approved clinician…</option>
+                {professionals.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — {p.specialization}
+                    {p.hourly_rate
+                      ? ` (₦${Number(p.hourly_rate).toLocaleString()}/hr)`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+              {bookingErrors.professional_id && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {bookingErrors.professional_id[0]}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="service_id"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-cw-heading"
+              >
+                Medical Service / Category
+              </label>
+              <select
+                id="service_id"
+                value={bookingForm.service_id}
+                onChange={(e) =>
+                  setBookingForm({ ...bookingForm, service_id: e.target.value })
+                }
+                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+              >
+                <option value="">Select a category (optional)…</option>
+                {services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name || s.title}
+                    {s.base_price
+                      ? ` — ₦${Number(s.base_price).toLocaleString()}`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Date & Time + Patient Details */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label
+                htmlFor="scheduled_at"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-cw-heading"
+              >
+                Preferred Date &amp; Time *
+              </label>
+              <input
+                id="scheduled_at"
+                type="datetime-local"
+                required
+                min={minDateTime}
+                value={bookingForm.scheduled_at}
+                onChange={(e) =>
+                  setBookingForm({ ...bookingForm, scheduled_at: e.target.value })
+                }
+                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+              />
+              {bookingErrors.scheduled_at && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {bookingErrors.scheduled_at[0]}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="patient_name"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-cw-heading"
+              >
+                Patient Full Name *
+              </label>
+              <input
+                id="patient_name"
+                type="text"
+                required
+                value={bookingForm.patient_name}
+                onChange={(e) =>
+                  setBookingForm({ ...bookingForm, patient_name: e.target.value })
+                }
+                placeholder="e.g. John Doe"
+                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+              />
+              {bookingErrors.patient_name && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {bookingErrors.patient_name[0]}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="patient_phone"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-cw-heading"
+              >
+                Contact Phone Number *
+              </label>
+              <input
+                id="patient_phone"
+                type="tel"
+                required
+                value={bookingForm.patient_phone}
+                onChange={(e) =>
+                  setBookingForm({ ...bookingForm, patient_phone: e.target.value })
+                }
+                placeholder="+234 800 000 0000"
+                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+              />
+              {bookingErrors.patient_phone && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {bookingErrors.patient_phone[0]}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Concern description */}
+          <div>
+            <label
+              htmlFor="concern_description"
+              className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-cw-heading"
+            >
+              Symptoms / Clinical Concern Description *
+            </label>
+            <textarea
+              id="concern_description"
+              required
+              rows={3}
+              value={bookingForm.concern_description}
+              onChange={(e) =>
+                setBookingForm({
+                  ...bookingForm,
+                  concern_description: e.target.value,
+                })
+              }
+              placeholder="Please describe symptoms, duration, current medications, or requested nursing care…"
+              className="w-full resize-y rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+            />
+            {bookingErrors.concern_description && (
+              <p className="mt-1 text-xs text-red-600" role="alert">
+                {bookingErrors.concern_description[0]}
+              </p>
+            )}
+          </div>
+
+          {/* Bolt-style Booking Summary Card */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+                <Stethoscope className="h-4 w-4 text-emerald-600" />
+                Visit Summary
+              </div>
+              {selectedService?.base_price ? (
+                <span className="text-sm font-extrabold text-emerald-700">
+                  From ₦{Number(selectedService.base_price).toLocaleString()}
+                </span>
+              ) : selectedProfessional?.hourly_rate ? (
+                <span className="text-sm font-extrabold text-emerald-700">
+                  ₦{Number(selectedProfessional.hourly_rate).toLocaleString()}/hr
+                </span>
+              ) : null}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-3">
+              <div>
+                <span className="block text-[10px] uppercase text-slate-400">Clinician</span>
+                <span className="font-semibold text-slate-900">
+                  {selectedProfessional
+                    ? `${selectedProfessional.name} (${selectedProfessional.specialization})`
+                    : 'Not selected yet'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[10px] uppercase text-slate-400">Route &amp; ETA</span>
+                <span className="font-semibold text-slate-900">
+                  {hasCoords && routeInfo
+                    ? `~${routeInfo.distanceKm ?? '—'} km · ~${routeInfo.durationMin ?? '—'} min (ETA ${etaLabel})`
+                    : 'Drop Home Pin to preview'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[10px] uppercase text-slate-400">Destination</span>
+                <span className="block truncate font-semibold text-slate-900">
+                  {bookingForm.address || 'Address pending'}
                 </span>
               </div>
             </div>
-          )}
-        </div>
+          </div>
 
-        {/* Concern description */}
-        <div>
-          <label
-            htmlFor="concern_description"
-            className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5"
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full rounded-full bg-cw-primary py-3.5 text-sm font-bold text-white shadow-md transition hover:-translate-y-0.5 hover:bg-cw-primary-hover hover:shadow-lg active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Symptoms / Clinical Concern Description *
-          </label>
-          <textarea
-            id="concern_description"
-            required
-            rows={4}
-            value={bookingForm.concern_description}
-            onChange={(e) =>
-              setBookingForm({
-                ...bookingForm,
-                concern_description: e.target.value,
-              })
-            }
-            placeholder="Please describe symptoms, duration, current medications, or requested nursing care…"
-            className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20 resize-y"
-          />
-          {bookingErrors.concern_description && (
-            <p className="text-xs text-red-600 mt-1" role="alert">
-              {bookingErrors.concern_description[0]}
-            </p>
-          )}
-        </div>
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full py-3.5 rounded-full text-sm font-bold bg-cw-primary text-white hover:bg-cw-primary-hover shadow-md hover:shadow-lg transition hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:cursor-not-allowed"
-        >
-          {submitting ? 'Submitting Request…' : 'Submit Home Visit Request →'}
-        </button>
+            {submitting ? 'Submitting Request…' : 'Submit Home Visit Request →'}
+          </button>
+        </section>
       </form>
     </div>
   )
