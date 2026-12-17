@@ -1,7 +1,17 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
-import { MapPin, Navigation, Clock, LocateFixed, Search, Stethoscope, Sparkles } from 'lucide-react'
+import {
+  MapPin,
+  Navigation,
+  LocateFixed,
+  Search,
+  Stethoscope,
+  Sparkles,
+  ShieldCheck,
+  MessageSquare,
+  Phone,
+} from 'lucide-react'
 import StatusBadge from '../../../components/common/StatusBadge.jsx'
 import {
   enrichProfessionalsWithProximity,
@@ -22,19 +32,27 @@ const DEFAULT_HUB = {
 
 const originIcon = L.divIcon({
   className: '',
-  html: `<div style="background:#0f172a;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">Start</div>`,
-  iconSize: [48, 26],
-  iconAnchor: [24, 13],
+  html: `<div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:#ffffff;border:3px solid #14532d;box-shadow:0 4px 12px rgba(0,0,0,0.28);font-size:16px;">🩺</div>`,
+  iconSize: [36, 36],
+  iconAnchor: [18, 18],
 })
 
 const homePinIcon = L.divIcon({
   className: '',
-  html: `<div style="background:#ea580c;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">Home Pin</div>`,
-  iconSize: [74, 26],
-  iconAnchor: [37, 13],
+  html: `
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
+      <div style="background:#15803d;color:#ffffff;padding:5px 10px;border-radius:10px;font-size:11px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.22);margin-bottom:6px;">
+        <div>Visit here</div>
+        <div style="font-size:10px;font-weight:500;opacity:0.92;">Drag or tap to edit</div>
+      </div>
+      <div style="width:18px;height:18px;border-radius:9999px;background:#ffffff;border:5px solid #15803d;box-shadow:0 2px 8px rgba(0,0,0,0.3);"></div>
+    </div>
+  `,
+  iconSize: [0, 0],
+  iconAnchor: [0, 0],
 })
 
-function FitRouteBounds({ points, fallbackCenter, showMap }) {
+function FitRouteBounds({ points, fallbackCenter, showMap, recenterSignal }) {
   const map = useMap()
 
   useEffect(() => {
@@ -42,15 +60,15 @@ function FitRouteBounds({ points, fallbackCenter, showMap }) {
     const timer = setTimeout(() => {
       map.invalidateSize()
       if (points.length >= 2) {
-        map.fitBounds(points, { padding: [40, 40], maxZoom: 15 })
+        map.fitBounds(points, { padding: [48, 48], maxZoom: 16 })
       } else if (points.length === 1) {
-        map.setView(points[0], 15)
+        map.setView(points[0], 16)
       } else if (fallbackCenter) {
-        map.setView(fallbackCenter, 12)
+        map.setView(fallbackCenter, 13)
       }
     }, 100)
     return () => clearTimeout(timer)
-  }, [map, points, fallbackCenter, showMap])
+  }, [map, points, fallbackCenter, showMap, recenterSignal])
 
   return null
 }
@@ -101,6 +119,8 @@ export default function BookVisitTab({
   const [geocoding, setGeocoding] = useState(false)
   const [routeInfo, setRouteInfo] = useState(null)
   const [etaLabel, setEtaLabel] = useState('—')
+  const [recenterSignal, setRecenterSignal] = useState(0)
+  const [landmarkNote, setLandmarkNote] = useState('')
   const [minDateTime] = useState(() =>
     new Date(Date.now() + 30 * 60 * 1000).toISOString().slice(0, 16)
   )
@@ -124,6 +144,7 @@ export default function BookVisitTab({
   )
 
   const nearestProfessional = rankedProfessionals[0] || null
+  const displayProfessional = selectedProfessional || nearestProfessional
 
   const selectedService = useMemo(
     () =>
@@ -181,12 +202,12 @@ export default function BookVisitTab({
       }))
       setLocStatus({
         type: 'ok',
-        text: `${prefixMsg ? `${prefixMsg} ` : ''}Street address updated. Edit below to add gate, flat, or landmark cues.`,
+        text: `${prefixMsg ? `${prefixMsg} ` : ''}Location pinned. If your street isn't named on the map, add a nearby landmark or gate note below so your clinician can reach you and call for final directions.`,
       })
     } else {
       setLocStatus({
         type: 'ok',
-        text: `${prefixMsg ? `${prefixMsg} ` : ''}Pin saved. Type or refine your street & landmark below.`,
+        text: `${prefixMsg ? `${prefixMsg} ` : ''}GPS pin saved for an unmapped area. Add a nearby junction or landmark below—your clinician will drive close and call your phone for final directions.`,
       })
     }
   }
@@ -213,7 +234,7 @@ export default function BookVisitTab({
         await updatePinAndLookupAddress(
           gLat,
           gLng,
-          `GPS pinned (±${accuracy}m accuracy).`
+          `GPS picked up (±${accuracy}m).`
         )
         setLocLoading(false)
       },
@@ -223,8 +244,8 @@ export default function BookVisitTab({
           type: 'err',
           text:
             err.code === err.PERMISSION_DENIED
-              ? 'Location permission denied. Type your address or click the map to drop a pin.'
-              : 'Could not get GPS signal. Type your address or click the map to drop a pin.',
+              ? 'Location permission denied. Tap the map to drop your pin or enter your nearest landmark.'
+              : 'Could not get GPS signal. Tap the map to drop your pin or enter your nearest landmark.',
         })
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
@@ -234,7 +255,7 @@ export default function BookVisitTab({
   const handleLocateAddress = async () => {
     const query = (bookingForm.address || '').trim()
     if (!query) {
-      setLocStatus({ type: 'err', text: 'Enter an address or landmark first.' })
+      setLocStatus({ type: 'err', text: 'Enter an address or nearby landmark first.' })
       return
     }
 
@@ -261,22 +282,32 @@ export default function BookVisitTab({
         }))
         setLocStatus({
           type: 'ok',
-          text: 'Pin placed from address search. Drag the Home Pin if you need an exact entrance spot.',
+          text: 'Pin placed near your search. Drag the green pin to fine-tune.',
         })
       } else {
         setLocStatus({
           type: 'err',
-          text: 'Address not found on map. Click directly on the map to drop your Home Pin.',
+          text: 'Street not found on map (may be unmapped). Tap the map near your area to drop your pin and keep your phone reachable.',
         })
       }
     } catch {
       setLocStatus({
         type: 'err',
-        text: 'Map lookup failed. Click on the map to set your Home Pin manually.',
+        text: 'Map lookup failed. Tap directly on the map to set your pin manually.',
       })
     } finally {
       setGeocoding(false)
     }
+  }
+
+  const handleFormSubmit = (e) => {
+    if (landmarkNote.trim()) {
+      setBookingForm((prev) => ({
+        ...prev,
+        notes: `Landmark: ${landmarkNote.trim()}`,
+      }))
+    }
+    onSubmit(e)
   }
 
   const activeRoute = hasCoords && originInfo ? routeInfo : null
@@ -364,93 +395,49 @@ export default function BookVisitTab({
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <header>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-cw-heading tracking-tight">
-          Request a Home Medical Visit
-        </h1>
-        <p className="text-sm text-cw-muted mt-1">
-          Pin your location to see nearby clinicians, live route &amp; ETA, then confirm your visit request.
-        </p>
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-cw-heading tracking-tight">
+            Request a Home Medical Visit
+          </h1>
+          <p className="text-sm text-cw-muted mt-1">
+            Tap <strong>Use My Location</strong> or pin your area. If your street is unmapped, your clinician will drive close and call you for final directions.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowMap((v) => !v)}
+          className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+        >
+          {showMap ? 'Hide Map' : 'Show Map'}
+        </button>
       </header>
 
-      <form onSubmit={onSubmit} className="space-y-5" noValidate>
-        {/* TOP BOLT-STYLE ROUTE & LOCATION CARD */}
-        <section className="overflow-hidden rounded-3xl border border-cw-border bg-white shadow-sm">
-          {/* Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-50 text-orange-600">
-                <Navigation className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Dispatch Route &amp; Home Pin
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  {originInfo ? (
-                    <>
-                      From: <span className="font-semibold text-slate-700">{originInfo.label}</span> → To:{' '}
-                    </>
-                  ) : (
-                    <>Destination: </>
-                  )}
-                  <span className="font-semibold text-orange-600">
-                    {hasCoords ? 'Your Home Pin' : 'Tap map or Use Current Location'}
-                  </span>
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleUseCurrentLocation}
-                disabled={locLoading}
-                className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-[11px] font-bold text-orange-700 hover:bg-orange-100 disabled:opacity-60"
-              >
-                <LocateFixed className="h-3.5 w-3.5" />
-                {locLoading ? 'Getting GPS…' : 'Use Current Location'}
-              </button>
-              <button
-                type="button"
-                onClick={handleLocateAddress}
-                disabled={geocoding}
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
-              >
-                <Search className="h-3.5 w-3.5" />
-                {geocoding ? 'Locating…' : 'Find on Map'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowMap((v) => !v)}
-                className="rounded-full px-3 py-1.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-              >
-                {showMap ? 'Hide Map' : 'Show Map'}
-              </button>
-            </div>
-          </div>
-
-          {/* Interactive Route Map */}
+      <form onSubmit={handleFormSubmit} className="space-y-5" noValidate>
+        {/* BOLT-STYLE MAP + OVERLAPPING BOTTOM SHEET */}
+        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-md">
           {showMap && (
-            <div className="relative h-64 sm:h-72 w-full bg-slate-100">
+            <div className="relative h-72 sm:h-80 w-full bg-slate-100">
               <MapContainer
                 center={hasCoords ? [lat, lng] : fallbackCenter}
-                zoom={hasCoords ? 14 : 12}
+                zoom={hasCoords ? 15 : 13}
                 className="h-full w-full z-0"
                 scrollWheelZoom
+                zoomControl={false}
               >
                 <TileLayer
-                  attribution="&copy; OpenStreetMap contributors"
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  attribution="&copy; OpenStreetMap contributors &copy; CARTO"
+                  url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
                 />
                 <FitRouteBounds
                   points={boundsPoints}
                   fallbackCenter={fallbackCenter}
                   showMap={showMap}
+                  recenterSignal={recenterSignal}
                 />
                 <ClickToPick
                   onPick={(pLat, pLng) =>
-                    updatePinAndLookupAddress(pLat, pLng, 'Home Pin placed.')
+                    updatePinAndLookupAddress(pLat, pLng, 'Home Pin updated.')
                   }
                 />
 
@@ -460,12 +447,12 @@ export default function BookVisitTab({
                     <Popup>
                       <strong>{originInfo.label}</strong>
                       <br />
-                      Dispatch origin
+                      Clinician dispatch origin
                     </Popup>
                   </Marker>
                 )}
 
-                {/* Destination Marker (Patient Home Pin) */}
+                {/* Destination Marker (Patient Home Pin with Bolt-style green tooltip) */}
                 {hasCoords && (
                   <Marker
                     position={[lat, lng]}
@@ -486,43 +473,172 @@ export default function BookVisitTab({
                   </Marker>
                 )}
 
-                {/* Route Line */}
+                {/* Dark Forest-Green Route Polyline */}
                 {hasCoords && originInfo && activeRoute?.coordinates?.length > 1 && (
                   <Polyline
                     positions={activeRoute.coordinates}
                     pathOptions={{
-                      color: '#ea580c',
+                      color: '#14532d',
                       weight: 5,
-                      opacity: 0.9,
+                      opacity: 0.95,
                       dashArray: activeRoute.isFallback ? '8 8' : undefined,
                     }}
                   />
                 )}
               </MapContainer>
+
+              {/* Floating Bottom-Left Safety / Guidance Pill */}
+              <div className="absolute bottom-6 left-3.5 z-10 flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-slate-800 shadow-md">
+                <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                <span>{hasCoords ? 'Pin active' : 'Tap map or Use My Location'}</span>
+              </div>
+
+              {/* Floating Bottom-Right Use My Location / Recenter Button */}
+              <div className="absolute bottom-6 right-3.5 z-10 flex items-center gap-2">
+                {hasCoords && (
+                  <button
+                    type="button"
+                    onClick={() => setRecenterSignal((s) => s + 1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-800 shadow-md hover:bg-slate-50"
+                    title="Recenter route"
+                    aria-label="Recenter route"
+                  >
+                    <Navigation className="h-4 w-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleUseCurrentLocation}
+                  disabled={locLoading}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#15803d] px-4 py-2.5 text-xs font-bold text-white shadow-lg hover:bg-[#166534] disabled:opacity-60"
+                >
+                  <LocateFixed className="h-4 w-4" />
+                  {locLoading ? 'Locating…' : 'Use My Location'}
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Route/ETA Strip + Proximity Clinician Quick-Pick + Address Input */}
-          <div className="space-y-4 p-5">
-            {originInfo && hasCoords && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-orange-50/70 px-3.5 py-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">
-                  <span>~{activeRoute?.distanceKm ?? '—'} km</span>
-                  <span>•</span>
-                  <span>~{activeRoute?.durationMin ?? '—'} min est. travel</span>
-                  <span>•</span>
-                  <span className="inline-flex items-center gap-1 text-orange-700">
-                    <Clock className="h-3.5 w-3.5" />
-                    ETA {activeEta}
+          {/* Overlapping Bolt-style Bottom Sheet */}
+          <div className="relative z-20 -mt-4 rounded-t-3xl bg-white px-5 pb-6 pt-3 shadow-[0_-8px_24px_rgba(0,0,0,0.06)] space-y-5">
+            <div className="mx-auto h-1 w-10 rounded-full bg-slate-200" />
+
+            {/* ETA + Clinician Avatar Row */}
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-slate-500">
+                  {hasCoords ? 'Clinician arrival in' : 'Select or pin your location'}
+                </p>
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+                    {hasCoords && activeRoute?.durationMin != null
+                      ? `${activeRoute.durationMin} min`
+                      : 'Pin GPS'}
+                  </span>
+                  {hasCoords && activeRoute?.distanceKm != null && (
+                    <span className="text-xs font-bold text-emerald-700">
+                      {activeRoute.distanceKm} km · ETA {activeEta}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-sm font-bold text-slate-900">
+                  {displayProfessional
+                    ? `${displayProfessional.name} · ${
+                        displayProfessional.specialization || 'Approved Clinician'
+                      }`
+                    : 'Choose an approved clinician below'}
+                </p>
+              </div>
+
+              {displayProfessional && (
+                <div className="relative shrink-0">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-lg font-extrabold text-emerald-800 border-2 border-white shadow-md">
+                    {displayProfessional.name?.[0]?.toUpperCase() || 'D'}
+                  </div>
+                  <span className="absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white ring-2 ring-white">
+                    ✓
                   </span>
                 </div>
-                <span className="font-mono text-[11px] text-slate-600">
-                  Pin: {lat.toFixed(5)}, {lng.toFixed(5)}
-                </span>
-              </div>
-            )}
+              )}
+            </div>
 
-            {/* Nearby Clinicians Quick-Pick Strip */}
+            {/* Bolt-style Landmark/Pickup Notes Pill + Call Clinician (if available) */}
+            <div className="flex items-center gap-2.5">
+              <div className="flex flex-1 items-center gap-2.5 rounded-2xl bg-slate-100 px-3.5 py-2.5">
+                <MessageSquare className="h-4 w-4 shrink-0 text-slate-500" />
+                <input
+                  type="text"
+                  value={landmarkNote}
+                  onChange={(e) => setLandmarkNote(e.target.value)}
+                  placeholder="Any gate, compound, or landmark notes? (helps if area is unmapped)"
+                  className="w-full bg-transparent text-xs font-medium text-slate-800 placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+
+              {displayProfessional?.phone && (
+                <a
+                  href={`tel:${displayProfessional.phone}`}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition"
+                  title={`Call ${displayProfessional.name}`}
+                  aria-label="Call clinician"
+                >
+                  <Phone className="h-5 w-5" />
+                </a>
+              )}
+            </div>
+
+            {/* Street Address Input + Find on Map */}
+            <div>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="address"
+                  className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cw-heading"
+                >
+                  <MapPin className="h-3.5 w-3.5 text-emerald-700" />
+                  Visit Street / Nearest Landmark *
+                </label>
+                <button
+                  type="button"
+                  onClick={handleLocateAddress}
+                  disabled={geocoding}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                >
+                  <Search className="h-3 w-3" />
+                  {geocoding ? 'Locating…' : 'Find on Map'}
+                </button>
+              </div>
+              <input
+                id="address"
+                type="text"
+                required
+                value={bookingForm.address}
+                onChange={(e) =>
+                  setBookingForm({ ...bookingForm, address: e.target.value })
+                }
+                placeholder="Street name, junction, estate, house/flat number"
+                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
+              />
+              {bookingErrors.address && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {bookingErrors.address[0]}
+                </p>
+              )}
+              {locStatus && (
+                <p
+                  className={`mt-1.5 text-xs ${
+                    locStatus.type === 'err'
+                      ? 'text-red-600'
+                      : locStatus.type === 'ok'
+                      ? 'text-emerald-700'
+                      : 'text-cw-muted'
+                  }`}
+                >
+                  {locStatus.text}
+                </p>
+              )}
+            </div>
+
+            {/* Closest Approved Clinicians Quick-Pick */}
             {rankedProfessionals.length > 0 && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -557,7 +673,7 @@ export default function BookVisitTab({
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-xs font-bold text-slate-900">{p.name}</span>
                           {p._distanceKm !== null && (
-                            <span className="shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                            <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                               {p._distanceKm} km
                             </span>
                           )}
@@ -575,54 +691,11 @@ export default function BookVisitTab({
                 </div>
               </div>
             )}
-
-            <div>
-              <label
-                htmlFor="address"
-                className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cw-heading"
-              >
-                <MapPin className="h-3.5 w-3.5 text-orange-600" />
-                Visit Street Address &amp; Landmark Notes *
-              </label>
-              <input
-                id="address"
-                type="text"
-                required
-                value={bookingForm.address}
-                onChange={(e) =>
-                  setBookingForm({ ...bookingForm, address: e.target.value })
-                }
-                placeholder="Street name, house/flat number, compound, gate or nearest landmark"
-                className="w-full rounded-xl border border-cw-border bg-white px-4 py-3 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Click the map or drag the orange Home Pin to adjust. Edit the address above to add gate, flat, or compound landmark cues for the clinician.
-              </p>
-              {bookingErrors.address && (
-                <p className="mt-1 text-xs text-red-600" role="alert">
-                  {bookingErrors.address[0]}
-                </p>
-              )}
-              {locStatus && (
-                <p
-                  className={`mt-1 text-xs ${
-                    locStatus.type === 'err'
-                      ? 'text-red-600'
-                      : locStatus.type === 'ok'
-                      ? 'text-emerald-700'
-                      : 'text-cw-muted'
-                  }`}
-                >
-                  {locStatus.text}
-                </p>
-              )}
-            </div>
           </div>
         </section>
 
-        {/* BOTTOM BOOKING DETAILS + SUMMARY + PRIMARY ACTION CARD */}
+        {/* BOOKING DETAILS + SUMMARY + PRIMARY ACTION CARD */}
         <section className="space-y-5 rounded-3xl border border-cw-border bg-white p-5 sm:p-7 shadow-sm">
-          {/* Professional + Service */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -690,7 +763,6 @@ export default function BookVisitTab({
             </div>
           </div>
 
-          {/* Date & Time + Patient Details */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label
@@ -768,7 +840,6 @@ export default function BookVisitTab({
             </div>
           </div>
 
-          {/* Concern description */}
           <div>
             <label
               htmlFor="concern_description"
@@ -844,7 +915,7 @@ export default function BookVisitTab({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-full bg-cw-primary py-3.5 text-sm font-bold text-white shadow-md transition hover:-translate-y-0.5 hover:bg-cw-primary-hover hover:shadow-lg active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-full bg-[#15803d] py-3.5 text-sm font-bold text-white shadow-md transition hover:-translate-y-0.5 hover:bg-[#166534] hover:shadow-lg active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting ? 'Submitting Request…' : 'Submit Home Visit Request →'}
           </button>

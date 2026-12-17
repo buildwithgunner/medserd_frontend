@@ -3,15 +3,16 @@ import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-
 import L from 'leaflet'
 import {
   Navigation,
-  Clock,
   MapPin,
   X,
   Copy,
   Check,
   Phone,
-  DoorOpen,
-  Compass,
+  ShieldCheck,
+  LocateFixed,
+  MessageSquare,
   CheckCircle2,
+  DoorOpen,
 } from 'lucide-react'
 import {
   extractLatLng,
@@ -22,33 +23,41 @@ import {
 
 const clinicianIcon = L.divIcon({
   className: '',
-  html: `<div style="background:#0f172a;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">You</div>`,
-  iconSize: [42, 26],
-  iconAnchor: [21, 13],
+  html: `<div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:#ffffff;border:3px solid #14532d;box-shadow:0 4px 12px rgba(0,0,0,0.28);font-size:16px;">🩺</div>`,
+  iconSize: [36, 36],
+  iconAnchor: [18, 18],
 })
 
-const patientIcon = L.divIcon({
+const patientPinIcon = L.divIcon({
   className: '',
-  html: `<div style="background:#ea580c;color:#fff;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">Patient</div>`,
-  iconSize: [58, 26],
-  iconAnchor: [29, 13],
+  html: `
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
+      <div style="background:#15803d;color:#ffffff;padding:5px 10px;border-radius:10px;font-size:11px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.22);margin-bottom:6px;">
+        <div>Patient here</div>
+        <div style="font-size:10px;font-weight:500;opacity:0.9;">Pinned location</div>
+      </div>
+      <div style="width:18px;height:18px;border-radius:9999px;background:#ffffff;border:5px solid #15803d;box-shadow:0 2px 8px rgba(0,0,0,0.3);"></div>
+    </div>
+  `,
+  iconSize: [0, 0],
+  iconAnchor: [0, 0],
 })
 
-function FitRouteBounds({ points }) {
+function FitRouteBounds({ points, recenterSignal }) {
   const map = useMap()
 
   useEffect(() => {
     const timer = setTimeout(() => {
       map.invalidateSize()
       if (points.length >= 2) {
-        map.fitBounds(points, { padding: [36, 36], maxZoom: 16 })
+        map.fitBounds(points, { padding: [48, 48], maxZoom: 16 })
       } else if (points.length === 1) {
         map.setView(points[0], 16)
       }
     }, 100)
 
     return () => clearTimeout(timer)
-  }, [map, points])
+  }, [map, points, recenterSignal])
 
   return null
 }
@@ -73,6 +82,7 @@ export default function BookingDirectionsModal({
   const [previewCloseRange, setPreviewCloseRange] = useState(false)
   const [confirmingArrival, setConfirmingArrival] = useState(false)
   const [arrivalConfirmed, setArrivalConfirmed] = useState(false)
+  const [recenterSignal, setRecenterSignal] = useState(0)
 
   const liveCoords = propOrigin || geoOrigin
 
@@ -121,7 +131,8 @@ export default function BookingDirectionsModal({
 
   const isNaturallyClose =
     activeRoute?.distanceKm != null &&
-    (activeRoute.distanceKm <= 0.5 || (activeRoute.durationMin != null && activeRoute.durationMin <= 3))
+    (activeRoute.distanceKm <= 0.5 ||
+      (activeRoute.durationMin != null && activeRoute.durationMin <= 3))
 
   const showCloseRangeGuide = isNaturallyClose || previewCloseRange
 
@@ -190,69 +201,41 @@ export default function BookingDirectionsModal({
     }
   }
 
+  const patientName = booking.patient_name || booking.patient?.name || 'Patient'
+
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl">
-        {/* Top Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-          <div>
-            <h3 className="text-base font-bold text-slate-900">Visit Route &amp; Directions</h3>
-            <p className="text-xs text-slate-500">
-              {booking.patient_name || booking.patient?.name || 'Patient Visit'}
-              {booking.id ? ` · Booking #${booking.id}` : ''}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPreviewCloseRange((v) => !v)}
-              className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
-                showCloseRangeGuide
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-              }`}
-              title="Toggle close-range arrival countdown & locate guide preview"
-            >
-              {showCloseRangeGuide ? 'Close-Range Active' : 'Preview Close-Range'}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
-              aria-label="Close directions"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Map Section */}
-        <div className="relative h-60 sm:h-68 w-full bg-slate-100 shrink-0">
+      <div className="flex max-h-[94vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl">
+        {/* Map Section with Bolt-style floating controls */}
+        <div className="relative h-72 sm:h-80 w-full bg-slate-100 shrink-0">
           {hasDest ? (
-            <MapContainer center={[destLat, destLng]} zoom={15} className="h-full w-full z-0">
+            <MapContainer center={[destLat, destLng]} zoom={15} className="h-full w-full z-0" zoomControl={false}>
               <TileLayer
-                attribution="&copy; OpenStreetMap contributors"
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                attribution="&copy; OpenStreetMap contributors &copy; CARTO"
+                url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
               />
-              <FitRouteBounds points={boundsPoints} />
+              <FitRouteBounds points={boundsPoints} recenterSignal={recenterSignal} />
+
               {hasOrigin && (
                 <Marker
                   position={[Number(liveCoords.lat), Number(liveCoords.lng)]}
                   icon={clinicianIcon}
                 >
-                  <Popup>Your current location</Popup>
+                  <Popup>Your live location</Popup>
                 </Marker>
               )}
-              <Marker position={[destLat, destLng]} icon={patientIcon}>
+
+              <Marker position={[destLat, destLng]} icon={patientPinIcon}>
                 <Popup>{fullAddress || 'Patient pinned location'}</Popup>
               </Marker>
+
               {activeRoute?.coordinates?.length > 1 && (
                 <Polyline
                   positions={activeRoute.coordinates}
                   pathOptions={{
-                    color: '#ea580c',
+                    color: '#14532d',
                     weight: 5,
-                    opacity: 0.9,
+                    opacity: 0.95,
                     dashArray: activeRoute.isFallback ? '8 8' : undefined,
                   }}
                 />
@@ -261,63 +244,153 @@ export default function BookingDirectionsModal({
           ) : (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center text-sm text-slate-500">
               <p className="font-semibold text-slate-700">No GPS coordinates saved on this booking yet.</p>
-              {fullAddress && (
-                <p className="mt-1 text-xs text-slate-500">
-                  You can still navigate using the address below.
-                </p>
-              )}
+              <p className="mt-1 text-xs text-slate-500">
+                Use the address below or call the patient for exact directions.
+              </p>
             </div>
+          )}
+
+          {/* Top-left floating Close/Back button */}
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute left-3.5 top-3.5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-800 shadow-md hover:bg-slate-50"
+            aria-label="Close directions"
+          >
+            <X className="h-5 w-5" />
+          </button>
+
+          {/* Top-right floating Close-Range Preview toggle */}
+          <button
+            type="button"
+            onClick={() => setPreviewCloseRange((v) => !v)}
+            className={`absolute right-3.5 top-3.5 z-10 rounded-full px-3 py-1.5 text-[11px] font-bold shadow-md transition ${
+              showCloseRangeGuide
+                ? 'bg-emerald-700 text-white'
+                : 'bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {showCloseRangeGuide ? 'Close-Range Active' : 'Preview Close-Range'}
+          </button>
+
+          {/* Bottom-left floating pill (Safety / Unmapped Area Notice) */}
+          <div className="absolute bottom-6 left-3.5 z-10 flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-slate-800 shadow-md">
+            <ShieldCheck className="h-4 w-4 text-emerald-700" />
+            <span>{activeRoute?.isFallback ? 'Unmapped final stretch' : 'Visit Route'}</span>
+          </div>
+
+          {/* Bottom-right floating Recenter button */}
+          {hasDest && (
+            <button
+              type="button"
+              onClick={() => setRecenterSignal((s) => s + 1)}
+              className="absolute bottom-6 right-3.5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-800 shadow-md hover:bg-slate-50"
+              aria-label="Recenter map"
+              title="Recenter route"
+            >
+              <LocateFixed className="h-4 w-4" />
+            </button>
           )}
         </div>
 
-        {/* Bottom Summary, Close-Range Countdown, Locate Guide & Actions */}
-        <div className="space-y-4 overflow-y-auto p-5">
-          {/* Close-Range Arrival Countdown & Detailed Locate Guide */}
+        {/* Bolt-Style Bottom Sheet Card */}
+        <div className="relative z-20 -mt-4 flex-1 overflow-y-auto rounded-t-3xl bg-white px-5 pb-5 pt-3 shadow-[0_-8px_24px_rgba(0,0,0,0.08)] space-y-4">
+          {/* Drag Handle */}
+          <div className="mx-auto h-1 w-10 rounded-full bg-slate-200" />
+
+          {/* Header Row: Big ETA + Patient/Verified Badge */}
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">
+                {showCloseRangeGuide ? 'Arriving at door in' : 'Reach patient in'}
+              </p>
+              <div className="flex items-baseline gap-2.5">
+                <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+                  {showCloseRangeGuide
+                    ? `${displayCountdownMin} min`
+                    : activeRoute?.durationMin != null
+                    ? `${activeRoute.durationMin} min`
+                    : '—'}
+                </span>
+                <span className="text-xs font-bold text-emerald-700">
+                  {showCloseRangeGuide
+                    ? `~${displayMeters} m away`
+                    : activeRoute?.distanceKm != null
+                    ? `${activeRoute.distanceKm} km · ETA ${activeEta}`
+                    : 'GPS distance'}
+                </span>
+              </div>
+              <p className="mt-1 text-sm font-bold text-slate-900">
+                {patientName}
+                {booking.service?.name ? ` · ${booking.service.name}` : ''}
+              </p>
+            </div>
+
+            {/* Verified Patient / Visit Avatar Badge */}
+            <div className="relative shrink-0">
+              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-lg font-extrabold text-emerald-800 border-2 border-white shadow-md">
+                {patientName?.[0]?.toUpperCase() || 'P'}
+              </div>
+              <span className="absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white ring-2 ring-white">
+                ✓
+              </span>
+            </div>
+          </div>
+
+          {/* Bolt-style Note Pill + Quick Call Patient Button */}
+          <div className="flex items-center gap-2.5">
+            <div className="flex flex-1 items-center gap-2.5 rounded-2xl bg-slate-100 px-3.5 py-2.5 text-xs text-slate-700">
+              <MessageSquare className="h-4 w-4 shrink-0 text-slate-500" />
+              <span className="truncate font-medium">
+                {locateGuide.cues.length > 0
+                  ? locateGuide.cues.join(' · ')
+                  : booking.concern_description || fullAddress || 'Tap call if road is unmapped'}
+              </span>
+            </div>
+
+            {booking.patient_phone && (
+              <a
+                href={`tel:${booking.patient_phone}`}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition"
+                title={`Call ${patientName}: ${booking.patient_phone}`}
+                aria-label="Call patient for directions"
+              >
+                <Phone className="h-5 w-5" />
+              </a>
+            )}
+          </div>
+
+          {/* Close-Range Countdown & Detailed Locate Guide */}
           {showCloseRangeGuide && (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 text-white">
-                    <Compass className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
-                      Approaching Patient Door
-                    </p>
-                    <p className="text-sm font-bold text-slate-900">
-                      ~{displayMeters} m away · ~{displayCountdownMin} min countdown
-                    </p>
-                  </div>
-                </div>
-
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                  <DoorOpen className="h-4 w-4 text-emerald-700" />
+                  Detailed Locate Guide · ~{displayMeters} m to door
+                </p>
                 {booking.patient_phone && (
                   <a
                     href={`tel:${booking.patient_phone}`}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                    className="text-xs font-bold text-emerald-800 underline"
                   >
-                    <Phone className="h-3.5 w-3.5" />
-                    Call Patient
+                    Call for gate directions
                   </a>
                 )}
               </div>
 
-              <div className="rounded-xl bg-white border border-emerald-100 p-3 space-y-1.5 text-xs">
-                <p className="font-bold text-slate-800 flex items-center gap-1.5">
-                  <DoorOpen className="h-3.5 w-3.5 text-emerald-600" />
-                  Detailed Locate Guide
-                </p>
-                <p className="text-slate-700">
-                  <span className="font-semibold">Street:</span> {locateGuide.streetAddress}
+              <div className="rounded-xl bg-white border border-emerald-100 p-3 space-y-1 text-xs text-slate-700">
+                <p>
+                  <strong className="text-slate-900">Street:</strong> {fullAddress}
                 </p>
                 {locateGuide.cues.length > 0 && (
-                  <p className="text-slate-700">
-                    <span className="font-semibold">Landmark / Gate Cues:</span>{' '}
+                  <p>
+                    <strong className="text-slate-900">Landmarks / Gate:</strong>{' '}
                     {locateGuide.cues.join(' · ')}
                   </p>
                 )}
                 {booking.concern_description && (
                   <p className="text-slate-500 italic">
-                    Visit note: {booking.concern_description}
+                    Note: {booking.concern_description}
                   </p>
                 )}
               </div>
@@ -327,7 +400,7 @@ export default function BookingDirectionsModal({
                   type="button"
                   onClick={handleArrivalConfirm}
                   disabled={confirmingArrival || arrivalConfirmed}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   {arrivalConfirmed
@@ -340,70 +413,61 @@ export default function BookingDirectionsModal({
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-2.5 rounded-2xl border border-slate-100 bg-slate-50 p-3 text-center">
-            <div>
-              <p className="text-[11px] uppercase tracking-wide text-slate-400">Travel Time</p>
-              <p className="mt-0.5 text-sm font-bold text-slate-900">
-                {activeRoute?.durationMin != null ? `${activeRoute.durationMin} min` : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] uppercase tracking-wide text-slate-400">Distance</p>
-              <p className="mt-0.5 text-sm font-bold text-slate-900">
-                {activeRoute?.distanceKm != null ? `${activeRoute.distanceKm} km` : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] uppercase tracking-wide text-slate-400">Est. Arrival</p>
-              <p className="mt-0.5 text-sm font-bold text-orange-600">{activeEta}</p>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 text-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2 text-slate-700">
-                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" />
-                <span>{fullAddress}</span>
+          {/* Address & Copy Strip */}
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs">
+            <div className="flex items-start gap-2 text-slate-700">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+              <div>
+                <p className="font-semibold text-slate-800">{fullAddress}</p>
+                {hasDest && (
+                  <p className="text-[11px] text-slate-400 font-mono">
+                    {destLat.toFixed(5)}, {destLng.toFixed(5)}
+                  </p>
+                )}
               </div>
-              {copyText && (
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" /> Copy
-                    </>
-                  )}
-                </button>
-              )}
             </div>
-            {hasDest && (
-              <div className="flex items-center gap-2 pl-6 text-xs text-slate-400">
-                <Clock className="h-3.5 w-3.5" />
-                <span>
-                  GPS: {destLat.toFixed(5)}, {destLng.toFixed(5)}
-                </span>
-              </div>
+            {copyText && (
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" /> Copy
+                  </>
+                )}
+              </button>
             )}
           </div>
 
-          {mapsUrl && (
-            <a
-              href={mapsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-orange-700"
-            >
-              <Navigation className="h-4 w-4" />
-              Start Navigation in Google Maps
-            </a>
-          )}
+          {/* Primary Navigation CTA + Call Fallback */}
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            {mapsUrl && (
+              <a
+                href={mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#15803d] px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#166534] transition"
+              >
+                <Navigation className="h-4 w-4" />
+                Navigate to Patient (or Nearest Road)
+              </a>
+            )}
+            {booking.patient_phone && (
+              <a
+                href={`tel:${booking.patient_phone}`}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-800 hover:bg-slate-50 transition"
+              >
+                <Phone className="h-4 w-4 text-emerald-700" />
+                Call Patient
+              </a>
+            )}
+          </div>
         </div>
       </div>
     </div>
