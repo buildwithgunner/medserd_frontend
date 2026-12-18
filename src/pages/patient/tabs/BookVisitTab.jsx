@@ -1,8 +1,22 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
-import { MapPin, Navigation, LocateFixed, Search, Phone, Check } from 'lucide-react'
+import {
+  MapPin,
+  LocateFixed,
+  Search,
+  Check,
+  Clock,
+  CalendarClock,
+  Stethoscope,
+  FlaskConical,
+  ArrowLeft,
+  ChevronRight,
+  CreditCard,
+  X,
+} from 'lucide-react'
 import LiveVisitTracker from '../../../components/LiveVisitTracker.jsx'
+import PaymentMethodModal, { getPaymentMethodLabel } from '../../../components/PaymentMethodModal.jsx'
 import { ChatModal } from './BookingsTab.jsx'
 import {
   enrichProfessionalsWithProximity,
@@ -22,6 +36,14 @@ import {
 
 const DEFAULT_CENTER = [9.0765, 7.3986]
 const FALLBACK_VISIT_PRICE = 15000
+
+const COMMON_CARE_REQUESTS = [
+  { label: 'General Practitioner', sub: 'Fever, malaria, checkup' },
+  { label: 'Nurse', sub: 'Wound care, IV drip, vitals' },
+  { label: 'Midwife', sub: 'Maternity & newborn care' },
+  { label: 'Physiotherapist', sub: 'Back pain, rehab, mobility' },
+  { label: 'Medical Lab Scientist', sub: 'Home blood & sample tests' },
+]
 
 const originIcon = L.divIcon({
   className: '',
@@ -44,7 +66,7 @@ const homePinIcon = L.divIcon({
   iconAnchor: [0, 0],
 })
 
-function FitRouteBounds({ points, fallbackCenter, recenterSignal }) {
+function FitRouteBounds({ points, fallbackCenter }) {
   const map = useMap()
 
   useEffect(() => {
@@ -59,7 +81,7 @@ function FitRouteBounds({ points, fallbackCenter, recenterSignal }) {
       }
     }, 100)
     return () => clearTimeout(timer)
-  }, [map, points, fallbackCenter, recenterSignal])
+  }, [map, points, fallbackCenter])
 
   return null
 }
@@ -90,6 +112,7 @@ function resolveClinicianPrice(professional, selectedService) {
 }
 
 export default function BookVisitTab({
+  user = null,
   professionals = [],
   services = [],
   bookingForm,
@@ -103,15 +126,22 @@ export default function BookVisitTab({
   onPayEscrow,
   payingBookingId = null,
 }) {
+  const [step, setStep] = useState('home') // 'home' | 'picker'
+  const [scheduleLater, setScheduleLater] = useState(false)
+  const [showMapDrawer, setShowMapDrawer] = useState(false)
+  const [showPaymentModal, setShowPaymentModal] = useState(false)
+  const [paymentMethod, setPaymentMethod] = useState('paystack')
+
   const [locStatus, setLocStatus] = useState(null)
   const [locLoading, setLocLoading] = useState(false)
   const [routeInfo, setRouteInfo] = useState(null)
   const [etaLabel, setEtaLabel] = useState('—')
-  const [recenterSignal, setRecenterSignal] = useState(0)
-  const [landmarkNote, setLandmarkNote] = useState('')
   const [profQuery, setProfQuery] = useState('')
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [chatBookingId, setChatBookingId] = useState(null)
+  const [minDateTime] = useState(() =>
+    new Date(Date.now() + 30 * 60 * 1000).toISOString().slice(0, 16)
+  )
   const lookupSeqRef = useRef(0)
 
   const lat = toValidNumber(bookingForm.latitude)
@@ -199,7 +229,7 @@ export default function BookVisitTab({
     } else {
       setLocStatus({
         type: 'ok',
-        text: 'Pin saved. Enter your street or nearest landmark below.',
+        text: 'Pin saved. You can type your street or landmark.',
       })
     }
   }
@@ -211,7 +241,7 @@ export default function BookVisitTab({
     }
 
     setLocLoading(true)
-    setLocStatus({ type: 'info', text: 'Detecting your location…' })
+    setLocStatus({ type: 'info', text: 'Detecting GPS location…' })
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
@@ -224,22 +254,29 @@ export default function BookVisitTab({
           type: 'err',
           text:
             err.code === err.PERMISSION_DENIED
-              ? 'Location permission denied. Tap the map to drop your pin.'
-              : 'Could not detect GPS. Tap the map to drop your pin.',
+              ? 'Location permission denied. Tap the map pin to pick your location.'
+              : 'Could not detect GPS. Tap the map pin to pick your location.',
         })
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     )
   }
 
+  const openPickerWithQuery = (nextQuery = '') => {
+    if (nextQuery) setProfQuery(nextQuery)
+    setShowSuggestions(false)
+    setStep('picker')
+    if (!hasCoords && navigator.geolocation) {
+      handleUseCurrentLocation()
+    }
+  }
+
   const handleFormSubmit = (e) => {
     e.preventDefault()
-    if (landmarkNote.trim()) {
+    if (!bookingForm.professional_id && matchingProfessionals[0]) {
       setBookingForm((prev) => ({
         ...prev,
-        notes: [prev.notes, `Landmark: ${landmarkNote.trim()}`]
-          .filter(Boolean)
-          .join(' | '),
+        professional_id: String(matchingProfessionals[0].id),
       }))
     }
     onSubmit(e)
@@ -287,21 +324,274 @@ export default function BookVisitTab({
     )
   }
 
-  return (
-    <div className="space-y-4 max-w-4xl">
-      <header>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-cw-heading tracking-tight">
-          Book a Home Visit
-        </h1>
-        <p className="text-xs sm:text-sm text-cw-muted mt-0.5">
-          Pin your location, choose a nearby clinician, and book.
-        </p>
-      </header>
+  const firstName = user?.name ? user.name.trim().split(/\s+/)[0] : ''
 
-      <form onSubmit={handleFormSubmit} noValidate>
-        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-md">
-          {/* Clean Bolt-style Map */}
-          <div className="relative h-64 sm:h-76 w-full bg-slate-100">
+  // =========================================================================
+  // SCREEN 1 — HOME / QUICK ENTRY
+  // =========================================================================
+  if (step === 'home') {
+    return (
+      <div className="mx-auto max-w-xl space-y-5">
+        {/* Greeting Header */}
+        <header className="pt-1">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+            {firstName ? `Great to see you, ${firstName}.` : 'Great to see you.'}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            Request a verified clinician to your doorstep in minutes.
+          </p>
+        </header>
+
+        {/* 3 Compact Quick-Action Cards */}
+        <div className="grid grid-cols-3 gap-2.5">
+          <button
+            type="button"
+            onClick={() => openPickerWithQuery('')}
+            className="flex flex-col items-start gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 transition"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
+              <Stethoscope className="h-4 w-4" />
+            </span>
+            <span className="text-xs font-extrabold text-slate-900">Home Visit</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setScheduleLater(true)
+              openPickerWithQuery('')
+            }}
+            className="flex flex-col items-start gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 transition"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+              <CalendarClock className="h-4 w-4" />
+            </span>
+            <span className="text-xs font-extrabold text-slate-900">Schedule</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openPickerWithQuery('Medical Lab Scientist')}
+            className="flex flex-col items-start gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs hover:border-emerald-400 hover:bg-emerald-50/40 transition"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-100 text-sky-800">
+              <FlaskConical className="h-4 w-4" />
+            </span>
+            <span className="text-xs font-extrabold text-slate-900">Lab / Care</span>
+          </button>
+        </div>
+
+        {/* Prominent Search Pill + Later Toggle */}
+        <div className="relative">
+          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white p-2 pl-4 shadow-sm focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-100">
+            <Search className="h-4 w-4 shrink-0 text-slate-500" />
+            <input
+              type="text"
+              value={profQuery}
+              onFocus={() => setShowSuggestions(true)}
+              onChange={(e) => {
+                setProfQuery(e.target.value)
+                setShowSuggestions(true)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  openPickerWithQuery(profQuery)
+                }
+              }}
+              placeholder="Which professional do you need?"
+              className="w-full bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setScheduleLater((v) => !v)}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                scheduleLater
+                  ? 'bg-emerald-700 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Later
+            </button>
+          </div>
+
+          {/* Predictive Profession Suggestions */}
+          {showSuggestions && suggestions.length > 0 && (
+            <div className="absolute left-0 right-0 top-full mt-2 z-30 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
+              {suggestions.map((sug) => (
+                <button
+                  key={sug}
+                  type="button"
+                  onClick={() => openPickerWithQuery(sug)}
+                  className="flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50 hover:text-emerald-800"
+                >
+                  <span>{sug}</span>
+                  <ChevronRight className="h-4 w-4 text-slate-400" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Optional Scheduled Date/Time Pill when Later is toggled */}
+        {scheduleLater && (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-center justify-between gap-3">
+            <span className="text-xs font-bold text-emerald-900">Preferred time</span>
+            <input
+              type="datetime-local"
+              min={minDateTime}
+              value={bookingForm.scheduled_at}
+              onChange={(e) =>
+                setBookingForm({ ...bookingForm, scheduled_at: e.target.value })
+              }
+              className="rounded-xl border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none"
+            />
+          </div>
+        )}
+
+        {/* Recent / Common Care Requests */}
+        <div className="space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+            Common Care Requests
+          </p>
+          <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            {COMMON_CARE_REQUESTS.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => openPickerWithQuery(item.label)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50 transition"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600">
+                    <Clock className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {item.label}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{item.sub}</p>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // =========================================================================
+  // SCREEN 2 — VISIT LOCATION & NEARBY CLINICIANS (+ SCREEN 3 PAYMENT MODAL)
+  // =========================================================================
+  return (
+    <div className="mx-auto max-w-xl space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setStep('home')}
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back
+        </button>
+        <span className="text-xs font-bold text-slate-500">
+          Select location &amp; clinician
+        </span>
+      </div>
+
+      <form onSubmit={handleFormSubmit} noValidate className="space-y-4">
+        {/* Clean Two-Row Rounded Card */}
+        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden divide-y divide-slate-100">
+          {/* Row 1: Patient Pinned / GPS Visit Location */}
+          <div className="flex items-center gap-3 px-4 py-3">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-600 ring-4 ring-emerald-100" />
+            <input
+              id="address"
+              type="text"
+              required
+              value={bookingForm.address}
+              onChange={(e) =>
+                setBookingForm({ ...bookingForm, address: e.target.value })
+              }
+              placeholder="Enter visit address or tap pin"
+              className="w-full bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleUseCurrentLocation}
+              disabled={locLoading}
+              className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+              title="Use current GPS"
+            >
+              {locLoading ? '…' : 'GPS'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowMapDrawer((v) => !v)}
+              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
+                showMapDrawer
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Adjust pin on map"
+              aria-label="Adjust pin on map"
+            >
+              <MapPin className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Row 2: Selected Healthcare Profession / Keyword */}
+          <div className="flex items-center gap-3 px-4 py-3 bg-slate-50/50">
+            <Search className="h-4 w-4 shrink-0 text-slate-400" />
+            <input
+              type="text"
+              value={profQuery}
+              onChange={(e) => setProfQuery(e.target.value)}
+              placeholder="All Healthcare Professionals (filter by role or symptom)"
+              className="w-full bg-transparent text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none"
+            />
+            {profQuery && (
+              <button
+                type="button"
+                onClick={() => setProfQuery('')}
+                className="text-slate-400 hover:text-slate-600"
+                aria-label="Clear filter"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(bookingErrors.address || locStatus) && (
+          <div className="px-1 text-xs">
+            {bookingErrors.address && (
+              <p className="text-red-600 font-semibold" role="alert">
+                {bookingErrors.address[0]}
+              </p>
+            )}
+            {locStatus && (
+              <p
+                className={
+                  locStatus.type === 'err'
+                    ? 'text-red-600'
+                    : locStatus.type === 'ok'
+                    ? 'text-emerald-700'
+                    : 'text-slate-500'
+                }
+              >
+                {locStatus.text}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Expandable Pin-Adjust Map */}
+        {showMapDrawer && (
+          <div className="relative h-60 w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm">
             <MapContainer
               center={hasCoords ? [lat, lng] : fallbackCenter}
               zoom={hasCoords ? 15 : 13}
@@ -310,11 +600,7 @@ export default function BookVisitTab({
               zoomControl={false}
             >
               <TileLayer {...getMapTileConfig()} />
-              <FitRouteBounds
-                points={boundsPoints}
-                fallbackCenter={fallbackCenter}
-                recenterSignal={recenterSignal}
-              />
+              <FitRouteBounds points={boundsPoints} fallbackCenter={fallbackCenter} />
               <ClickToPick onPick={(pLat, pLng) => updatePinAndLookupAddress(pLat, pLng)} />
 
               {originInfo && (
@@ -352,275 +638,167 @@ export default function BookVisitTab({
               )}
             </MapContainer>
 
-            {/* Compact Use My Location + Recenter */}
-            <div className="absolute bottom-6 right-3.5 z-10 flex items-center gap-2">
-              {hasCoords && (
-                <button
-                  type="button"
-                  onClick={() => setRecenterSignal((s) => s + 1)}
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-800 shadow-md hover:bg-slate-50"
-                  title="Recenter map"
-                  aria-label="Recenter map"
-                >
-                  <Navigation className="h-4 w-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleUseCurrentLocation}
-                disabled={locLoading}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#15803d] px-4 py-2.5 text-xs font-bold text-white shadow-lg hover:bg-[#166534] disabled:opacity-60"
-              >
-                <LocateFixed className="h-4 w-4" />
-                {locLoading ? 'Locating…' : 'Use My Location'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleUseCurrentLocation}
+              disabled={locLoading}
+              className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-[#15803d] px-3.5 py-2 text-xs font-bold text-white shadow-md hover:bg-[#166534]"
+            >
+              <LocateFixed className="h-3.5 w-3.5" />
+              {locLoading ? 'Locating…' : 'Use My Location'}
+            </button>
+          </div>
+        )}
+
+        {/* Nearby Available Clinicians List */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Nearby Clinicians ({matchingProfessionals.length})
+            </span>
+            {hasCoords && activeRoute?.durationMin != null && displayProfessional && (
+              <span className="text-xs font-bold text-emerald-700">
+                {activeRoute.distanceKm} km · ~{activeRoute.durationMin} min (ETA {etaLabel})
+              </span>
+            )}
           </div>
 
-          {/* Bolt-style Bottom Sheet */}
-          <div className="relative z-20 -mt-4 rounded-t-3xl bg-white px-5 pb-6 pt-3 shadow-[0_-8px_24px_rgba(0,0,0,0.06)] space-y-4">
-            <div className="mx-auto h-1 w-10 rounded-full bg-slate-200" />
+          {matchingProfessionals.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+              No matching clinicians found. Try clearing your filter.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden max-h-80 overflow-y-auto">
+              {matchingProfessionals.map((p) => {
+                const isSelected = String(bookingForm.professional_id) === String(p.id)
+                const isActiveTarget = isSelected && hasCoords && activeRoute
+                const rowDist = isActiveTarget ? activeRoute.distanceKm : p._distanceKm
+                const rowEta = isActiveTarget ? activeRoute.durationMin : p._etaMin
+                const price = resolveClinicianPrice(p, selectedService)
+                const displayName = formatProfessionalName(p)
 
-            {/* 1. Location & Landmark */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="address"
-                  className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-700"
-                >
-                  <MapPin className="h-3.5 w-3.5 text-emerald-700" />
-                  Location / Address *
-                </label>
-                <input
-                  id="address"
-                  type="text"
-                  required
-                  value={bookingForm.address}
-                  onChange={(e) =>
-                    setBookingForm({ ...bookingForm, address: e.target.value })
-                  }
-                  placeholder="Street, estate, or tap map to pin"
-                  className="w-full rounded-xl border border-cw-border bg-white px-3.5 py-2.5 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
-                />
-                {bookingErrors.address && (
-                  <p className="mt-1 text-xs text-red-600" role="alert">
-                    {bookingErrors.address[0]}
-                  </p>
-                )}
-                {locStatus && (
-                  <p
-                    className={`mt-1 text-xs ${
-                      locStatus.type === 'err'
-                        ? 'text-red-600'
-                        : locStatus.type === 'ok'
-                        ? 'text-emerald-700'
-                        : 'text-cw-muted'
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setBookingForm((prev) => ({
+                        ...prev,
+                        professional_id: String(p.id),
+                      }))
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition ${
+                      isSelected
+                        ? 'bg-emerald-50/90 ring-1 ring-inset ring-emerald-500'
+                        : 'hover:bg-slate-50'
                     }`}
                   >
-                    {locStatus.text}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label
-                  htmlFor="landmark"
-                  className="mb-1 block text-xs font-bold text-slate-700"
-                >
-                  Landmark / Gate Note (optional)
-                </label>
-                <input
-                  id="landmark"
-                  type="text"
-                  value={landmarkNote}
-                  onChange={(e) => setLandmarkNote(e.target.value)}
-                  placeholder="e.g. Yellow gate beside pharmacy"
-                  className="w-full rounded-xl border border-cw-border bg-white px-3.5 py-2.5 text-sm text-cw-heading focus:border-cw-primary focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
-                />
-              </div>
-            </div>
-
-            {/* 2. Search & Service Filter */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="relative sm:col-span-2">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <input
-                  id="prof_search"
-                  type="text"
-                  value={profQuery}
-                  onFocus={() => setShowSuggestions(true)}
-                  onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
-                  onChange={(e) => {
-                    setProfQuery(e.target.value)
-                    setShowSuggestions(true)
-                  }}
-                  placeholder="Search doctor, nurse, midwife, or symptom (e.g. back pain, blood test)…"
-                  className="w-full rounded-xl border border-cw-border bg-slate-50/70 pl-10 pr-4 py-2.5 text-sm text-cw-heading focus:border-cw-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-cw-primary/20"
-                />
-                {showSuggestions && suggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg">
-                    {suggestions.map((sug) => (
-                      <button
-                        key={sug}
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault()
-                          setProfQuery(sug)
-                          setShowSuggestions(false)
-                        }}
-                        className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-emerald-800"
-                      >
-                        <span>{sug}</span>
-                        <span className="text-[10px] text-slate-400">Filter nearby</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <select
-                id="service_id"
-                aria-label="Service category"
-                value={bookingForm.service_id}
-                onChange={(e) =>
-                  setBookingForm({ ...bookingForm, service_id: e.target.value })
-                }
-                className="w-full rounded-xl border border-cw-border bg-white px-3 py-2.5 text-sm text-cw-heading focus:border-cw-primary focus:outline-none"
-              >
-                <option value="">All services</option>
-                {services.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name || s.title}
-                    {s.base_price ? ` — ₦${Number(s.base_price).toLocaleString()}` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 3. Bolt-Style Multi-Option Nearby Professionals List with Price by the Side */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Available Nearby ({matchingProfessionals.length})
-                </span>
-                {hasCoords && activeRoute?.durationMin != null && displayProfessional && (
-                  <span className="text-xs font-bold text-emerald-700">
-                    {activeRoute.distanceKm} km · ~{activeRoute.durationMin} min (ETA {etaLabel})
-                  </span>
-                )}
-              </div>
-
-              {matchingProfessionals.length === 0 ? (
-                <p className="rounded-2xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                  No matching clinicians found. Try clearing your search.
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white max-h-64 overflow-y-auto">
-                  {matchingProfessionals.map((p) => {
-                    const isSelected = String(bookingForm.professional_id) === String(p.id)
-                    const isActiveTarget = isSelected && hasCoords && activeRoute
-                    const rowDist = isActiveTarget ? activeRoute.distanceKm : p._distanceKm
-                    const rowEta = isActiveTarget ? activeRoute.durationMin : p._etaMin
-                    const price = resolveClinicianPrice(p, selectedService)
-                    const displayName = formatProfessionalName(p)
-
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() =>
-                          setBookingForm((prev) => ({
-                            ...prev,
-                            professional_id: String(p.id),
-                          }))
-                        }
-                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition ${
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${
                           isSelected
-                            ? 'bg-emerald-50/90 ring-1 ring-inset ring-emerald-500'
-                            : 'hover:bg-slate-50'
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${
-                              isSelected
-                                ? 'bg-emerald-700 text-white'
-                                : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                          >
-                            {isSelected ? <Check className="h-4 w-4" /> : displayName[0]?.toUpperCase() || 'C'}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-bold text-slate-900">
-                              {displayName}
-                            </p>
-                            <p className="truncate text-xs font-medium text-emerald-700">
-                              {p.profession || p.specialization || 'Healthcare Clinician'}
-                            </p>
-                            <p className="truncate text-[11px] text-slate-500">
-                              {rowDist !== null ? `${rowDist} km` : 'Nearby'}
-                              {rowEta ? ` · ~${rowEta} min away` : ''}
-                            </p>
-                          </div>
-                        </div>
+                        {isSelected ? (
+                          <Check className="h-4 w-4" />
+                        ) : (
+                          displayName[0]?.toUpperCase() || 'C'
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-900">
+                          {displayName}
+                        </p>
+                        <p className="truncate text-xs font-medium text-emerald-700">
+                          {p.profession || p.specialization || 'Healthcare Clinician'}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {rowDist !== null ? `${rowDist} km` : 'Nearby'}
+                          {rowEta ? ` · ~${rowEta} min` : ''}
+                        </p>
+                      </div>
+                    </div>
 
-                        <div className="shrink-0 text-right">
-                          <p className="text-sm font-extrabold text-slate-900">
-                            ₦{Number(price.amount).toLocaleString()}
-                            {price.unit && (
-                              <span className="text-[11px] font-semibold text-slate-500">
-                                {price.unit}
-                              </span>
-                            )}
-                          </p>
-                          <span
-                            className={`text-[10px] font-bold ${
-                              isSelected ? 'text-emerald-700' : 'text-slate-400'
-                            }`}
-                          >
-                            {isSelected ? 'Selected' : 'Tap to choose'}
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-extrabold text-slate-900">
+                        ₦{Number(price.amount).toLocaleString()}
+                        {price.unit && (
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {price.unit}
                           </span>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
+                        )}
+                      </p>
+                      <span
+                        className={`text-[10px] font-bold ${
+                          isSelected ? 'text-emerald-700' : 'text-slate-400'
+                        }`}
+                      >
+                        {isSelected ? 'Selected' : 'Select'}
+                      </span>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
 
-              {bookingErrors.professional_id && (
-                <p className="text-xs text-red-600" role="alert">
-                  {bookingErrors.professional_id[0]}
+          {bookingErrors.professional_id && (
+            <p className="text-xs text-red-600" role="alert">
+              {bookingErrors.professional_id[0]}
+            </p>
+          )}
+        </div>
+
+        {/* Confirmation & Payment Bar */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowPaymentModal(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
+            >
+              <CreditCard className="h-4 w-4 text-emerald-700" />
+              <span>{getPaymentMethodLabel(paymentMethod)}</span>
+              <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+            </button>
+
+            {selectedProfessional && selectedPrice && (
+              <div className="text-right">
+                <p className="text-[11px] text-slate-500 truncate max-w-[160px]">
+                  {formatProfessionalName(selectedProfessional)}
                 </p>
-              )}
-            </div>
-
-            {/* 4. Single Primary CTA + Optional Call */}
-            <div className="flex items-center gap-3">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="flex-1 rounded-full bg-[#15803d] py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-[#166534] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {submitting
-                  ? 'Booking Visit…'
-                  : selectedPrice
-                  ? `Book Visit · ₦${Number(selectedPrice.amount).toLocaleString()}${selectedPrice.unit}`
-                  : 'Book Visit'}
-              </button>
-              {selectedProfessional?.phone && (
-                <a
-                  href={`tel:${selectedProfessional.phone}`}
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                  title={`Call ${formatProfessionalName(selectedProfessional)}`}
-                  aria-label="Call clinician"
-                >
-                  <Phone className="h-5 w-5" />
-                </a>
-              )}
-            </div>
+                <p className="text-sm font-extrabold text-slate-900">
+                  ₦{Number(selectedPrice.amount).toLocaleString()}
+                  {selectedPrice.unit}
+                </p>
+              </div>
+            )}
           </div>
-        </section>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full rounded-full bg-[#15803d] py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-[#166534] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {submitting
+              ? 'Requesting Visit…'
+              : selectedPrice
+              ? `Book Visit · ₦${Number(selectedPrice.amount).toLocaleString()}${selectedPrice.unit}`
+              : 'Book Visit'}
+          </button>
+        </div>
       </form>
+
+      {/* SCREEN 3 — PAYMENT METHOD MODAL */}
+      <PaymentMethodModal
+        isOpen={showPaymentModal}
+        selectedMethod={paymentMethod}
+        onSelectMethod={setPaymentMethod}
+        onClose={() => setShowPaymentModal(false)}
+        walletBalance={user?.wallet_balance ?? 0}
+      />
     </div>
   )
 }

@@ -597,6 +597,7 @@ export default function PatientDashboard({
 
             {tab === 'book' && (
               <BookVisitTab
+                user={user}
                 professionals={professionals}
                 services={services}
                 bookingForm={bookingForm}
