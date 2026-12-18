@@ -1,13 +1,23 @@
 import { useState } from 'react'
+import { API_BASE, getToken } from '../../../services/api.js'
+import { resolveStorageUrl } from '../../../utils/location.js'
 
-const DEFAULT_API_BASE =
-  import.meta.env.VITE_API_URL || 'https://api.medserd.com/api/v1'
-
-function resolveUploadUrl(value, apiBase = DEFAULT_API_BASE) {
-  if (!value) return null
-  if (/^https?:\/\//i.test(value)) return value
-  const origin = apiBase.replace(/\/api\/v1\/?$/, '')
-  return `${origin}/uploads/${String(value).replace(/^\/+/, '')}`
+function resolveAuthToken(propToken) {
+  if (propToken) return propToken
+  try {
+    const helperToken = getToken?.()
+    if (helperToken) return helperToken
+  } catch {
+    // ignore storage access errors
+  }
+  return (
+    localStorage.getItem('cw_token') ||
+    localStorage.getItem('auth_token') ||
+    localStorage.getItem('token') ||
+    sessionStorage.getItem('cw_token') ||
+    sessionStorage.getItem('auth_token') ||
+    ''
+  )
 }
 
 export default function ProfileTab({
@@ -18,7 +28,7 @@ export default function ProfileTab({
   saving,
   onSubmit,
   onAvatarUpdated,
-  apiBase = DEFAULT_API_BASE,
+  apiBase = API_BASE,
   token,
 }) {
   const [avatarPreview, setAvatarPreview] = useState(null)
@@ -26,16 +36,10 @@ export default function ProfileTab({
   const [avatarError, setAvatarError] = useState('')
   const [avatarSuccess, setAvatarSuccess] = useState('')
 
-  const authToken =
-    token ||
-    localStorage.getItem('token') ||
-    localStorage.getItem('auth_token') ||
-    ''
-
   const currentAvatarSrc =
     avatarPreview ||
     user?.avatar_full_url ||
-    resolveUploadUrl(user?.avatar_url, apiBase)
+    resolveStorageUrl(user?.avatar_url, apiBase)
 
   const handleAvatarChange = async (e) => {
     const file = e.target.files?.[0]
@@ -43,6 +47,13 @@ export default function ProfileTab({
 
     setAvatarError('')
     setAvatarSuccess('')
+
+    const authToken = resolveAuthToken(token)
+    if (!authToken) {
+      setAvatarError('Session expired. Please sign in again to upload a photo.')
+      e.target.value = ''
+      return
+    }
 
     const localPreviewUrl = URL.createObjectURL(file)
     setAvatarPreview(localPreviewUrl)
@@ -56,7 +67,7 @@ export default function ProfileTab({
         method: 'POST',
         headers: {
           Accept: 'application/json',
-          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          Authorization: `Bearer ${authToken}`,
         },
         body: formData,
       })
@@ -65,14 +76,16 @@ export default function ProfileTab({
 
       if (!res.ok) {
         const firstFieldError =
-          data?.errors?.avatar?.[0] || data?.message || 'Avatar upload failed.'
+          res.status === 401
+            ? 'Unauthenticated. Please refresh or sign in again.'
+            : data?.errors?.avatar?.[0] || data?.message || 'Avatar upload failed.'
         setAvatarError(firstFieldError)
         setAvatarPreview(null)
         return
       }
 
       const resolvedUrl =
-        data.avatar_full_url || resolveUploadUrl(data.avatar_url, apiBase)
+        data.avatar_full_url || resolveStorageUrl(data.avatar_url, apiBase)
 
       setAvatarPreview(resolvedUrl)
       setAvatarSuccess(data.message || 'Avatar updated.')
@@ -117,7 +130,7 @@ export default function ProfileTab({
           <div>
             <p className="text-sm font-bold text-cw-heading">Profile Photo</p>
             <p className="text-xs text-cw-muted mt-0.5">
-              JPG, PNG, or WebP up to 2MB.
+              JPG, PNG, or WebP up to 5MB.
             </p>
             {avatarError && (
               <p className="text-xs text-red-600 mt-1">{avatarError}</p>
