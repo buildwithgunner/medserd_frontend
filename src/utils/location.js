@@ -76,7 +76,54 @@ export function getStraightLineKm(lat1, lon1, lat2, lon2) {
   return Number((R * c).toFixed(1))
 }
 
-export async function getRoadRoute(fromLat, fromLng, toLat, toLng) {
+const ROUTE_CACHE_TTL_MS = 5 * 60 * 1000
+const GEOCODE_CACHE_TTL_MS = 10 * 60 * 1000
+const ROUTE_CACHE = new Map()
+const ROUTE_INFLIGHT = new Map()
+const GEOCODE_CACHE = new Map()
+
+export function shouldAcceptGpsFix(
+  currentFix,
+  nextFix,
+  { maxAccuracyMeters = 250, minDriftMeters = 10 } = {}
+) {
+  if (!nextFix || !isValidCoords(toValidNumber(nextFix.lat), toValidNumber(nextFix.lng))) {
+    return false
+  }
+  const nextAcc = toValidNumber(nextFix.accuracy)
+  if (!currentFix) {
+    return nextAcc === null || nextAcc <= maxAccuracyMeters * 4
+  }
+
+  const curAcc = toValidNumber(currentFix.accuracy)
+  if (nextAcc !== null && curAcc !== null) {
+    if (nextAcc > maxAccuracyMeters && curAcc <= maxAccuracyMeters) {
+      return false
+    }
+    if (curAcc <= 60 && nextAcc > curAcc * 2.5) {
+      return false
+    }
+  }
+
+  const km = getStraightLineKm(
+    Number(currentFix.lat),
+    Number(currentFix.lng),
+    Number(nextFix.lat),
+    Number(nextFix.lng)
+  )
+  const meters = km !== null ? km * 1000 : null
+  const accuracyImproved =
+    nextAcc !== null && curAcc !== null && nextAcc < curAcc * 0.7
+
+  if (meters !== null && meters < minDriftMeters && !accuracyImproved) {
+    return false
+  }
+
+  return true
+}
+
+export async function getRoadRoute(fromLat, fromLng, toLat, toLng, options = {}) {
+  const { signal } = options
   const fLat = toValidNumber(fromLat)
   const fLng = toValidNumber(fromLng)
   const tLat = toValidNumber(toLat)
@@ -102,30 +149,62 @@ export async function getRoadRoute(fromLat, fromLng, toLat, toLng) {
 
   if (fallbackKm === null) return fallback
 
-  try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${fLng},${fLat};${tLng},${tLat}?overview=full&geometries=geojson`
-    const res = await fetch(url)
-    if (!res.ok) return fallback
-    const data = await res.json()
-    const route = data.routes?.[0]
-    if (!route) return fallback
-
-    return {
-      distanceKm: Number((route.distance / 1000).toFixed(1)),
-      durationMin: Math.max(1, Math.round(route.duration / 60)),
-      coordinates: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
-      isFallback: false,
-    }
-  } catch {
-    return fallback
+  const cacheKey = `${fLat.toFixed(4)},${fLng.toFixed(4)}->${tLat.toFixed(4)},${tLng.toFixed(4)}`
+  const cached = ROUTE_CACHE.get(cacheKey)
+  if (cached && Date.now() - cached.ts < ROUTE_CACHE_TTL_MS) {
+    return cached.value
   }
+
+  if (!signal && ROUTE_INFLIGHT.has(cacheKey)) {
+    return ROUTE_INFLIGHT.get(cacheKey)
+  }
+
+  const fetchPromise = (async () => {
+    try {
+      const url = `https://router.project-osrm.org/route/v1/driving/${fLng},${fLat};${tLng},${tLat}?overview=full&geometries=geojson`
+      const res = await fetch(url, signal ? { signal } : undefined)
+      if (!res.ok) return fallback
+      const data = await res.json()
+      const route = data.routes?.[0]
+      if (!route) return fallback
+
+      const result = {
+        distanceKm: Number((route.distance / 1000).toFixed(1)),
+        durationMin: Math.max(1, Math.round(route.duration / 60)),
+        coordinates: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
+        isFallback: false,
+      }
+      ROUTE_CACHE.set(cacheKey, { ts: Date.now(), value: result })
+      return result
+    } catch {
+      return fallback
+    } finally {
+      ROUTE_INFLIGHT.delete(cacheKey)
+    }
+  })()
+
+  if (!signal) {
+    ROUTE_INFLIGHT.set(cacheKey, fetchPromise)
+  }
+
+  return fetchPromise
 }
 
 export async function lookupStreetAddress(lat, lon) {
+  const nLat = toValidNumber(lat)
+  const nLon = toValidNumber(lon)
+  if (!isValidCoords(nLat, nLon)) return null
+
+  const cacheKey = `rev:${nLat.toFixed(4)},${nLon.toFixed(4)}`
+  const cached = GEOCODE_CACHE.get(cacheKey)
+  if (cached && Date.now() - cached.ts < GEOCODE_CACHE_TTL_MS) {
+    return cached.value
+  }
+
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-      lat
-    )}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1`
+      nLat
+    )}&lon=${encodeURIComponent(nLon)}&zoom=18&addressdetails=1`
     const res = await fetch(url, {
       headers: {
         Accept: 'application/json',
@@ -144,7 +223,12 @@ export async function lookupStreetAddress(lat, lon) {
       a.state,
     ].filter(Boolean)
 
-    return parts.length >= 2 ? parts.join(', ') : parts.join(', ') || data.display_name || null
+    const resolved =
+      parts.length >= 2 ? parts.join(', ') : parts.join(', ') || data.display_name || null
+    if (resolved) {
+      GEOCODE_CACHE.set(cacheKey, { ts: Date.now(), value: resolved })
+    }
+    return resolved
   } catch {
     return null
   }
@@ -263,4 +347,64 @@ export function parseLocateGuide(booking) {
     streetAddress: fullAddress || 'Address not provided',
     cues: [...new Set(landmarkCues)].filter(Boolean),
   }
+}
+
+export async function geocodeAddress(addressQuery) {
+  const q = String(addressQuery || '').trim()
+  if (!q) return null
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        'Accept-Language': 'en',
+      },
+    })
+    if (!res.ok) return null
+    const list = await res.json()
+    const first = Array.isArray(list) ? list[0] : null
+    if (!first) return null
+    const lat = toValidNumber(first.lat)
+    const lng = toValidNumber(first.lon)
+    if (!isValidCoords(lat, lng)) return null
+    return { lat, lng }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolve patient origin coordinates using exact priority:
+ * 1) Fresh browser GPS coordinates
+ * 2) User-dragged / selected map pin
+ * 3) Saved profile latitude & longitude
+ * 4) Geocoded profile address/city fallback
+ */
+export function resolvePatientOrigin({
+  gpsCoords = null,
+  pinCoords = null,
+  user = null,
+  geocodedCoords = null,
+} = {}) {
+  const gps = extractLatLng(gpsCoords)
+  if (gps) return { ...gps, source: 'gps' }
+
+  const pin = extractLatLng(pinCoords)
+  if (pin) return { ...pin, source: 'pin' }
+
+  const profile = extractLatLng(user)
+  if (profile) return { ...profile, source: 'profile' }
+
+  const geocoded = extractLatLng(geocodedCoords)
+  if (geocoded) return { ...geocoded, source: 'geocoded' }
+
+  return null
+}
+
+export function resolveStorageUrl(value, apiBase = '') {
+  if (!value) return null
+  if (/^https?:\/\//i.test(value)) return value
+  const origin = String(apiBase || '').replace(/\/api\/v1\/?$/, '')
+  const cleaned = String(value).replace(/^\/+/, '').replace(/^storage\//, '')
+  return `${origin}/storage/${cleaned}`
 }

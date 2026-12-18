@@ -25,7 +25,9 @@ import {
   getRoadRoute,
   isValidCoords,
   lookupStreetAddress,
+  resolvePatientOrigin,
   resolveProfessionalOrigin,
+  shouldAcceptGpsFix,
   toValidNumber,
 } from '../../../utils/location.js'
 import {
@@ -113,6 +115,7 @@ function resolveClinicianPrice(professional, selectedService) {
 
 export default function BookVisitTab({
   user = null,
+  patientOrigin = null,
   professionals = [],
   services = [],
   bookingForm,
@@ -131,6 +134,7 @@ export default function BookVisitTab({
   const [showMapDrawer, setShowMapDrawer] = useState(false)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('paystack')
+  const [gpsCoords, setGpsCoords] = useState(null)
 
   const [locStatus, setLocStatus] = useState(null)
   const [locLoading, setLocLoading] = useState(false)
@@ -144,8 +148,22 @@ export default function BookVisitTab({
   )
   const lookupSeqRef = useRef(0)
 
-  const lat = toValidNumber(bookingForm.latitude)
-  const lng = toValidNumber(bookingForm.longitude)
+  const pinLat = toValidNumber(bookingForm.latitude)
+  const pinLng = toValidNumber(bookingForm.longitude)
+  const resolvedOrigin = useMemo(
+    () =>
+      resolvePatientOrigin({
+        gpsCoords,
+        pinCoords:
+          isValidCoords(pinLat, pinLng) ? { lat: pinLat, lng: pinLng } : null,
+        user,
+        geocodedCoords: patientOrigin,
+      }),
+    [gpsCoords, pinLat, pinLng, user, patientOrigin]
+  )
+
+  const lat = resolvedOrigin?.lat ?? null
+  const lng = resolvedOrigin?.lng ?? null
   const hasCoords = isValidCoords(lat, lng)
 
   const rankedProfessionals = useMemo(
@@ -187,21 +205,19 @@ export default function BookVisitTab({
   }, [displayProfessional])
 
   useEffect(() => {
-    let active = true
-    if (!hasCoords || !originInfo) {
-      return () => {
-        active = false
-      }
-    }
+    if (!hasCoords || !originInfo) return
+    const controller = new AbortController()
 
-    getRoadRoute(originInfo.lat, originInfo.lng, lat, lng).then((res) => {
-      if (!active) return
+    getRoadRoute(originInfo.lat, originInfo.lng, lat, lng, {
+      signal: controller.signal,
+    }).then((res) => {
+      if (controller.signal.aborted) return
       setRouteInfo(res)
       setEtaLabel(formatEtaFromMinutes(res.durationMin))
     })
 
     return () => {
-      active = false
+      controller.abort()
     }
   }, [hasCoords, originInfo, lat, lng])
 
@@ -245,7 +261,17 @@ export default function BookVisitTab({
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        await updatePinAndLookupAddress(pos.coords.latitude, pos.coords.longitude)
+        const nextFix = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        }
+        if (shouldAcceptGpsFix(gpsCoords, nextFix)) {
+          setGpsCoords(nextFix)
+          await updatePinAndLookupAddress(nextFix.lat, nextFix.lng)
+        } else if (!bookingForm.address && isValidCoords(nextFix.lat, nextFix.lng)) {
+          await updatePinAndLookupAddress(nextFix.lat, nextFix.lng)
+        }
         setLocLoading(false)
       },
       (err) => {
@@ -601,7 +627,12 @@ export default function BookVisitTab({
             >
               <TileLayer {...getMapTileConfig()} />
               <FitRouteBounds points={boundsPoints} fallbackCenter={fallbackCenter} />
-              <ClickToPick onPick={(pLat, pLng) => updatePinAndLookupAddress(pLat, pLng)} />
+              <ClickToPick
+                onPick={(pLat, pLng) => {
+                  setGpsCoords(null)
+                  updatePinAndLookupAddress(pLat, pLng)
+                }}
+              />
 
               {originInfo && (
                 <Marker position={[originInfo.lat, originInfo.lng]} icon={originIcon}>
@@ -617,6 +648,7 @@ export default function BookVisitTab({
                   eventHandlers={{
                     dragend(e) {
                       const pos = e.target.getLatLng()
+                      setGpsCoords(null)
                       updatePinAndLookupAddress(pos.lat, pos.lng)
                     },
                   }}

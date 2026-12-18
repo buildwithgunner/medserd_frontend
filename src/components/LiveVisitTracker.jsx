@@ -11,6 +11,10 @@ import {
   getRoadRoute,
   resolveProfessionalOrigin,
 } from '../utils/location.js'
+import {
+  createBookingLiveChannel,
+  useInterpolatedPosition,
+} from '../utils/liveTracking.js'
 import { formatProfessionalName } from '../utils/professions.js'
 
 const clinicianIcon = L.divIcon({
@@ -72,28 +76,21 @@ export default function LiveVisitTracker({
   const bookingId = liveBooking?.id
   const status = liveBooking?.status || 'pending'
 
-  // Poll booking status + clinician live GPS while pending or confirmed
+  // Adaptive live-tracking channel while pending or confirmed
   useEffect(() => {
-    if (!bookingId || !['pending', 'confirmed'].includes(status)) return
+    if (!bookingId || !['pending', 'confirmed', 'en_route'].includes(status)) return
 
-    let active = true
-    const poll = async () => {
-      if (document.visibilityState !== 'visible') return
-      try {
-        const res = await api.bookings.show(bookingId)
-        if (!active) return
-        const fresh = res?.data || res
-        if (fresh?.id) setLiveBooking(fresh)
-      } catch {
-        // Ignore transient polling errors
-      }
-    }
+    const channel = createBookingLiveChannel({
+      bookingId,
+      status,
+      fetchBooking: async (id) => {
+        const res = await api.bookings.show(id)
+        return res?.data || res
+      },
+      onUpdate: (fresh) => setLiveBooking(fresh),
+    })
 
-    const timer = setInterval(poll, 6000)
-    return () => {
-      active = false
-      clearInterval(timer)
-    }
+    return () => channel.unsubscribe()
   }, [bookingId, status])
 
   const patientCoords = useMemo(() => extractLatLng(liveBooking), [liveBooking])
@@ -101,24 +98,26 @@ export default function LiveVisitTracker({
     () => resolveProfessionalOrigin(liveBooking?.professional),
     [liveBooking?.professional]
   )
+  const animatedClinicianPos = useInterpolatedPosition(clinicianOrigin, 900)
 
   useEffect(() => {
-    let active = true
-    if (!patientCoords || !clinicianOrigin) return () => { active = false }
+    if (!patientCoords || !clinicianOrigin) return
+    const controller = new AbortController()
 
     getRoadRoute(
       clinicianOrigin.lat,
       clinicianOrigin.lng,
       patientCoords.lat,
-      patientCoords.lng
+      patientCoords.lng,
+      { signal: controller.signal }
     ).then((res) => {
-      if (!active) return
+      if (controller.signal.aborted) return
       setRoute(res)
       setEtaLabel(formatEtaFromMinutes(res.durationMin))
     })
 
     return () => {
-      active = false
+      controller.abort()
     }
   }, [patientCoords, clinicianOrigin])
 
@@ -170,9 +169,9 @@ export default function LiveVisitTracker({
             <TileLayer {...getMapTileConfig()} />
             <FitTrackerBounds points={boundsPoints} />
 
-            {clinicianOrigin && (
+            {animatedClinicianPos && (
               <Marker
-                position={[clinicianOrigin.lat, clinicianOrigin.lng]}
+                position={animatedClinicianPos}
                 icon={clinicianIcon}
               >
                 <Popup>{profName} (Clinician)</Popup>

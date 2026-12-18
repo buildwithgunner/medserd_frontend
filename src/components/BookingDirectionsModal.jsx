@@ -17,6 +17,7 @@ import {
   getRoadRoute,
   parseLocateGuide,
 } from '../utils/location.js'
+import { useInterpolatedPosition } from '../utils/liveTracking.js'
 
 const clinicianIcon = L.divIcon({
   className: '',
@@ -79,6 +80,7 @@ export default function BookingDirectionsModal({
   const [recenterSignal, setRecenterSignal] = useState(0)
 
   const liveCoords = propOrigin || geoOrigin
+  const animatedClinicianPos = useInterpolatedPosition(liveCoords, 900)
 
   const destCoords = useMemo(() => extractLatLng(booking), [booking])
   const hasDest = destCoords !== null
@@ -101,21 +103,21 @@ export default function BookingDirectionsModal({
   }, [isOpen, propOrigin])
 
   useEffect(() => {
-    let active = true
     if (!isOpen || !hasDest || liveCoords?.lat == null || liveCoords?.lng == null) {
-      return () => {
-        active = false
-      }
+      return
     }
 
-    getRoadRoute(liveCoords.lat, liveCoords.lng, destLat, destLng).then((res) => {
-      if (!active) return
+    const controller = new AbortController()
+    getRoadRoute(liveCoords.lat, liveCoords.lng, destLat, destLng, {
+      signal: controller.signal,
+    }).then((res) => {
+      if (controller.signal.aborted) return
       setRoute(res)
       setEtaLabel(formatEtaFromMinutes(res.durationMin))
     })
 
     return () => {
-      active = false
+      controller.abort()
     }
   }, [isOpen, hasDest, liveCoords, destLat, destLng])
 
@@ -179,9 +181,9 @@ export default function BookingDirectionsModal({
               <TileLayer {...getMapTileConfig()} />
               <FitRouteBounds points={boundsPoints} recenterSignal={recenterSignal} />
 
-              {hasOrigin && (
+              {animatedClinicianPos && (
                 <Marker
-                  position={[Number(liveCoords.lat), Number(liveCoords.lng)]}
+                  position={animatedClinicianPos}
                   icon={clinicianIcon}
                 >
                   <Popup>You</Popup>
