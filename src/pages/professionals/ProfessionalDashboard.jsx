@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../../services/api.js'
+import { api, API_BASE, getToken } from '../../services/api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { resolveStorageUrl } from '../../utils/location.js'
 import StatusBadge from '../../components/common/StatusBadge.jsx'
 import EmptyState from '../../components/common/EmptyState.jsx'
 import Toast from '../../components/common/Toast.jsx'
@@ -108,6 +109,10 @@ export default function ProfessionalDashboard({
   })
   const [savingProfile, setSavingProfile] = useState(false)
   const [profileErrors, setProfileErrors] = useState({})
+  const [avatarPreview, setAvatarPreview] = useState(null)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
+  const [avatarSuccess, setAvatarSuccess] = useState('')
 
   const [consultForm, setConsultForm] = useState({
     booking_id: '',
@@ -620,7 +625,7 @@ export default function ProfessionalDashboard({
         </div>
       )}
 
-      <aside className="fixed left-0 top-0 z-20 hidden h-screen w-64 flex-col border-r border-slate-200 bg-white lg:flex">
+      <aside className="fixed left-0 top-0 z-20 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="flex shrink-0 items-center gap-3 border-b border-slate-100 p-5">
           <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-lg font-bold text-white">
             {user?.name?.[0]?.toUpperCase() || 'D'}
@@ -664,7 +669,7 @@ export default function ProfessionalDashboard({
         </div>
       </aside>
 
-      <main className="min-w-0 p-4 sm:p-6 lg:ml-64 lg:p-8">
+      <main className="min-w-0 flex-1 overflow-x-hidden p-4 sm:p-6 lg:ml-64 lg:p-8">
         <div className="mx-auto max-w-5xl space-y-6">
           {loading && (
             <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-slate-500">
@@ -988,6 +993,93 @@ export default function ProfessionalDashboard({
                   <h1 className="text-2xl font-extrabold text-slate-900">
                     My Professional Profile
                   </h1>
+
+                  {/* Professional Avatar Card */}
+                  <div className={`${cardClass} flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
+                    <div className="flex items-center gap-4">
+                      {avatarPreview ||
+                      professional?.avatar_full_url ||
+                      resolveStorageUrl(professional?.avatar_url || user?.avatar_url, API_BASE) ? (
+                        <img
+                          src={
+                            avatarPreview ||
+                            professional?.avatar_full_url ||
+                            resolveStorageUrl(professional?.avatar_url || user?.avatar_url, API_BASE)
+                          }
+                          alt={professional?.name || user?.name || 'Clinician avatar'}
+                          className="h-16 w-16 rounded-full object-cover border border-slate-200 shrink-0"
+                        />
+                      ) : (
+                        <div className="h-16 w-16 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center text-lg font-extrabold shrink-0">
+                          {(professional?.name || user?.name || 'C')[0].toUpperCase()}
+                        </div>
+                      )}
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">Profile Photo</p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          JPG, PNG, or WebP up to 5MB.
+                        </p>
+                        {avatarError && (
+                          <p className="text-xs text-red-600 mt-1">{avatarError}</p>
+                        )}
+                        {avatarSuccess && !avatarError && (
+                          <p className="text-xs text-emerald-700 mt-1">{avatarSuccess}</p>
+                        )}
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center justify-center cursor-pointer px-4 py-2.5 rounded-full text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition">
+                      {uploadingAvatar ? 'Uploading…' : 'Upload Photo'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={uploadingAvatar}
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0]
+                          if (!file) return
+                          setAvatarError('')
+                          setAvatarSuccess('')
+                          const localUrl = URL.createObjectURL(file)
+                          setAvatarPreview(localUrl)
+                          setUploadingAvatar(true)
+                          try {
+                            const formData = new FormData()
+                            formData.append('avatar', file)
+                            const token = getToken()
+                            const res = await fetch(`${API_BASE}/professional/avatar`, {
+                              method: 'POST',
+                              headers: {
+                                Accept: 'application/json',
+                                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                              },
+                              body: formData,
+                            })
+                            const data = await res.json().catch(() => ({}))
+                            if (!res.ok) {
+                              setAvatarError(
+                                data?.errors?.avatar?.[0] || data?.message || 'Avatar upload failed.'
+                              )
+                              setAvatarPreview(null)
+                              return
+                            }
+                            setAvatarPreview(
+                              data.avatar_full_url || resolveStorageUrl(data.avatar_url, API_BASE)
+                            )
+                            setAvatarSuccess(data.message || 'Profile photo updated.')
+                            await loadData()
+                          } catch {
+                            setAvatarError('Network error while uploading avatar.')
+                            setAvatarPreview(null)
+                          } finally {
+                            URL.revokeObjectURL(localUrl)
+                            setUploadingAvatar(false)
+                            e.target.value = ''
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
                   <form onSubmit={handleSaveProfile} className={`${cardClass} space-y-5`}>
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div>

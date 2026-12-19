@@ -51,7 +51,7 @@ export default function ContactPage() {
                 {[
                   { icon: '📌', title: 'Headquarters', desc: '123 Wellness Drive, Victoria Island, Lagos, Nigeria' },
                   { icon: '📞', title: 'Support Hotline', desc: '+1 (555) 246-9630 (Toll-Free 8am–8pm)' },
-                  { icon: '✉️', title: 'Email Assistance', desc: 'support@carewell-health.test' },
+                  { icon: '✉️', title: 'Email Assistance', desc: 'support@medserd.com' },
                   { icon: '🕒', title: 'Operating Hours', desc: 'Monday – Sunday: 7:00 AM – 9:00 PM' },
                 ].map(item => (
                   <div key={item.title} className="flex items-start gap-3.5 p-4 rounded-2xl bg-cw-bg-page border border-cw-border">
@@ -79,7 +79,7 @@ export default function ContactPage() {
                     </div>
                     <h3 className="text-2xl font-extrabold text-cw-heading">Message Sent Successfully!</h3>
                     <p className="text-sm text-cw-muted max-w-md mx-auto leading-relaxed">
-                      Thank you for contacting CareWell Health. Our patient coordinator will review your inquiry and follow up shortly.
+                      Thank you for contacting Medserd Health. Our patient coordinator will review your inquiry and follow up shortly.
                     </p>
                     <button
                       onClick={() => { setSent(false); setForm({ name: '', email: '', phone: '', message: '' }); }}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { LocateFixed, MapPin, Clock, RotateCcw, Search } from 'lucide-react'
 import EmptyState from '../../../components/common/EmptyState.jsx'
-import { enrichProfessionalsWithProximity } from '../../../utils/location.js'
+import { dedupeProfessionals, enrichProfessionalsWithProximity } from '../../../utils/location.js'
 import { getProfessionSuggestions, formatProfessionalName } from '../../../utils/professions.js'
 
 export default function FindProfessionalsTab({
@@ -20,7 +20,11 @@ export default function FindProfessionalsTab({
   const [showSuggestions, setShowSuggestions] = useState(false)
 
   const rankedProfessionals = useMemo(
-    () => enrichProfessionalsWithProximity(filteredProfessionals, patientCoords),
+    () =>
+      enrichProfessionalsWithProximity(
+        dedupeProfessionals(filteredProfessionals),
+        patientCoords
+      ),
     [filteredProfessionals, patientCoords]
   )
 

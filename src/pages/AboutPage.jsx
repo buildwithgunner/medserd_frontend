@@ -12,14 +12,14 @@ export default function AboutPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-3xl space-y-4">
             <span className="px-3 py-1 rounded-full bg-cw-primary-light text-cw-dark-green text-xs font-bold uppercase tracking-wider">
-              About CareWell Health
+              About Medserd Health
             </span>
             <h1 className="text-3xl sm:text-5xl font-extrabold text-cw-heading tracking-tight">
               Bringing <span className="text-cw-primary">World-Class Healthcare</span><br />
               to Your Doorstep.
             </h1>
             <p className="text-base sm:text-lg text-cw-muted leading-relaxed">
-              CareWell HomeVisit Health connects verified African medical practitioners with patients and families who deserve high-quality, compassionate clinical care without leaving their homes.
+              Medserd HomeVisit Health connects verified African medical practitioners with patients and families who deserve high-quality, compassionate clinical care without leaving their homes.
             </p>
           </div>
         </div>
@@ -54,7 +54,7 @@ export default function AboutPage() {
                 Reimagining Patient Care with <span className="text-cw-primary">Home-First Medicine</span>
               </h2>
               <p className="text-sm sm:text-base text-cw-muted leading-relaxed">
-                Hospital commutes and congested waiting rooms often discourage individuals from seeking timely clinical attention. CareWell addresses this barrier by dispatching licensed doctors, registered nurses, and physiotherapists directly to patients.
+                Hospital commutes and congested waiting rooms often discourage individuals from seeking timely clinical attention. Medserd addresses this barrier by dispatching licensed doctors, registered nurses, and physiotherapists directly to patients.
               </p>
               <p className="text-sm sm:text-base text-cw-muted leading-relaxed">
                 Every practitioner on our platform is evaluated against official clinical licensing standards. Consultations, vital measurements, and electronic prescriptions are securely documented in your private patient portal for seamless healthcare continuity.
@@ -80,7 +80,7 @@ export default function AboutPage() {
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-cw-primary">Our Core Values</span>
             <h2 className="text-2xl sm:text-4xl font-extrabold text-cw-heading mt-2">
-              What Defines CareWell
+              What Defines Medserd
             </h2>
           </div>
 

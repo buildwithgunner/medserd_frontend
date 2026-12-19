@@ -35,7 +35,7 @@ export default function ServicesPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-3xl space-y-4">
             <span className="px-3 py-1 rounded-full bg-cw-primary-light text-cw-dark-green text-xs font-bold uppercase tracking-wider">
-              CareWell Medical Specialties
+              Medserd Medical Specialties
             </span>
             <h1 className="text-3xl sm:text-5xl font-extrabold text-cw-heading tracking-tight">
               Comprehensive Healthcare,<br />

@@ -4,6 +4,7 @@ import { api, unwrapList } from '../../services/api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import Toast from '../../components/common/Toast.jsx'
 import { matchesProfessionQuery } from '../../utils/professions.js'
+import { dedupeProfessionals, geocodeAddress, resolvePatientOrigin } from '../../utils/location.js'
 
 // Tabs
 import DashboardTab from './tabs/DashboardTab.jsx'
@@ -76,6 +77,33 @@ export default function PatientDashboard({
 
   const [profSearch, setProfSearch] = useState('')
   const [profSpec, setProfSpec] = useState('')
+  const [gpsCoords, setGpsCoords] = useState(null)
+  const [geocodedProfileCoords, setGeocodedProfileCoords] = useState(null)
+
+  const patientOrigin = useMemo(
+    () =>
+      resolvePatientOrigin({
+        gpsCoords,
+        pinCoords:
+          bookingForm.latitude != null && bookingForm.longitude != null
+            ? { lat: bookingForm.latitude, lng: bookingForm.longitude }
+            : null,
+        user,
+        geocodedCoords: geocodedProfileCoords,
+      }),
+    [gpsCoords, bookingForm.latitude, bookingForm.longitude, user, geocodedProfileCoords]
+  )
+
+  useEffect(() => {
+    if (!user?.address || (user?.latitude != null && user?.longitude != null)) return
+    let active = true
+    geocodeAddress(user.address).then((coords) => {
+      if (active && coords) setGeocodedProfileCoords(coords)
+    })
+    return () => {
+      active = false
+    }
+  }, [user?.address, user?.latitude, user?.longitude])
 
   // Persist tab + filter
   useEffect(() => {
@@ -129,7 +157,7 @@ export default function PatientDashboard({
       setBookings(unwrapList(bRes))
       setConsultations(unwrapList(cRes))
       setNotifications(unwrapList(nRes))
-      setProfessionals(unwrapList(pRes))
+      setProfessionals(dedupeProfessionals(unwrapList(pRes)))
       setServices(unwrapList(sRes))
     } catch (e) {
       setError(e.message || 'Unable to load dashboard data.')
@@ -549,7 +577,7 @@ export default function PatientDashboard({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-10 max-w-7xl">
+      <main className="flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 lg:p-10 max-w-7xl">
         {verifyingPayment && (
           <div className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-3 text-sm font-semibold text-emerald-900">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-300 border-t-emerald-700" />
@@ -598,6 +626,7 @@ export default function PatientDashboard({
             {tab === 'book' && (
               <BookVisitTab
                 user={user}
+                patientOrigin={patientOrigin}
                 professionals={professionals}
                 services={services}
                 bookingForm={bookingForm}
@@ -636,18 +665,15 @@ export default function PatientDashboard({
                 setProfSearch={setProfSearch}
                 profSpec={profSpec}
                 setProfSpec={setProfSpec}
-                patientCoords={
-                  bookingForm.latitude != null && bookingForm.longitude != null
-                    ? { lat: Number(bookingForm.latitude), lng: Number(bookingForm.longitude) }
-                    : null
-                }
-                onSetPatientCoords={(coords) =>
+                patientCoords={patientOrigin}
+                onSetPatientCoords={(coords) => {
+                  setGpsCoords(coords)
                   setBookingForm((prev) => ({
                     ...prev,
                     latitude: coords.lat,
                     longitude: coords.lng,
                   }))
-                }
+                }}
                 onBook={(id) => {
                   setBookingForm((prev) => ({
                     ...prev,
@@ -676,6 +702,7 @@ export default function PatientDashboard({
                 profileErrors={profileErrors}
                 saving={savingProfile}
                 onSubmit={handleSaveProfile}
+                onAvatarUpdated={() => loadDashboard()}
               />
             )}
           </>

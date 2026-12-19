@@ -16,7 +16,12 @@ export function unwrapList(response) {
 }
 
 export function getToken() {
-  return localStorage.getItem('cw_token') || localStorage.getItem('token')
+  const candidates = [
+    localStorage.getItem('cw_token'),
+    localStorage.getItem('auth_token'),
+    localStorage.getItem('token'),
+  ]
+  return candidates.find((t) => t && t !== 'undefined' && t !== 'null') || null
 }
 
 async function request(path, options = {}) {

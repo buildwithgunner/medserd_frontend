@@ -19,6 +19,7 @@ import LiveVisitTracker from '../../../components/LiveVisitTracker.jsx'
 import PaymentMethodModal, { getPaymentMethodLabel } from '../../../components/PaymentMethodModal.jsx'
 import { ChatModal } from './BookingsTab.jsx'
 import {
+  dedupeProfessionals,
   enrichProfessionalsWithProximity,
   formatEtaFromMinutes,
   getMapTileConfig,
@@ -167,7 +168,11 @@ export default function BookVisitTab({
   const hasCoords = isValidCoords(lat, lng)
 
   const rankedProfessionals = useMemo(
-    () => enrichProfessionalsWithProximity(professionals, hasCoords ? { lat, lng } : null),
+    () =>
+      enrichProfessionalsWithProximity(
+        dedupeProfessionals(professionals),
+        hasCoords ? { lat, lng } : null
+      ),
     [professionals, hasCoords, lat, lng]
   )
 
@@ -600,17 +605,29 @@ export default function BookVisitTab({
               </p>
             )}
             {locStatus && (
-              <p
-                className={
-                  locStatus.type === 'err'
-                    ? 'text-red-600'
-                    : locStatus.type === 'ok'
-                    ? 'text-emerald-700'
-                    : 'text-slate-500'
-                }
-              >
-                {locStatus.text}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p
+                  className={
+                    locStatus.type === 'err'
+                      ? 'text-red-600'
+                      : locStatus.type === 'ok'
+                      ? 'text-emerald-700'
+                      : 'text-slate-500'
+                  }
+                >
+                  {locStatus.text}
+                </p>
+                {locStatus.type === 'err' && (
+                  <button
+                    type="button"
+                    onClick={handleUseCurrentLocation}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                  >
+                    <LocateFixed className="h-3 w-3" />
+                    Use My Location
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -669,6 +686,12 @@ export default function BookVisitTab({
                 />
               )}
             </MapContainer>
+
+            {hasCoords && originInfo && activeRoute?.distanceKm != null && (
+              <div className="absolute left-3 top-3 z-10 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-slate-800 shadow-md">
+                {activeRoute.distanceKm} km · ~{activeRoute.durationMin} min
+              </div>
+            )}
 
             <button
               type="button"

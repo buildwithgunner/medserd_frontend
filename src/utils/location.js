@@ -408,3 +408,29 @@ export function resolveStorageUrl(value, apiBase = '') {
   const cleaned = String(value).replace(/^\/+/, '').replace(/^storage\//, '')
   return `${origin}/storage/${cleaned}`
 }
+
+export function dedupeProfessionals(list = []) {
+  if (!Array.isArray(list)) return []
+  const seen = new Set()
+  const result = []
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const key =
+      item.id != null
+        ? `id:${item.id}`
+        : item.user_id != null
+        ? `uid:${item.user_id}`
+        : `name:${String(item.name || '').trim().toLowerCase()}|${String(
+            item.profession || item.specialization || ''
+          )
+            .trim()
+            .toLowerCase()}`
+
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(item)
+  }
+
+  return result
+}
