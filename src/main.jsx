@@ -11,6 +11,7 @@ import AboutPage from './pages/AboutPage.jsx'
 import ContactPage from './pages/ContactPage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
+import ForgotPasswordPage from './pages/auth/ForgotPasswordPage.jsx'
 import AuthCallbackPage from './pages/auth/AuthCallbackPage.jsx'
 import PatientDashboard from './pages/patient/PatientDashboard.jsx'
 import ProfessionalDashboard from './pages/professionals/ProfessionalDashboard.jsx'
@@ -55,6 +56,8 @@ function AppRoutes() {
       {/* Auth Pages */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ForgotPasswordPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/auth/google/callback" element={<AuthCallbackPage />} />
       <Route path="/verify-otp" element={<VerifyOtpPage />} />

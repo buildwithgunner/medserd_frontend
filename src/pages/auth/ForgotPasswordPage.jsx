@@ -1,0 +1,264 @@
+import { useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { API_BASE } from '../services/api.js'
+
+export default function ForgotPasswordPage() {
+  const [searchParams] = useSearchParams()
+  const urlToken = searchParams.get('token') || ''
+  const urlEmail = searchParams.get('email') || ''
+
+  const [mode, setMode] = useState(urlToken ? 'reset' : 'request')
+  const [email, setEmail] = useState(urlEmail)
+  const [token, setToken] = useState(urlToken)
+  const [password, setPassword] = useState('')
+  const [passwordConfirmation, setPasswordConfirmation] = useState('')
+
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  const apiRoot = useMemo(() => API_BASE.replace(/\/+$/, ''), [])
+
+  const handleRequestLink = async (e) => {
+    e.preventDefault()
+    setError('')
+    setMessage('')
+
+    if (!email.trim()) {
+      setError('Please enter your email address.')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const res = await fetch(`${apiRoot}/auth/forgot-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ email: email.trim() }),
+      })
+
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(
+          data?.errors?.email?.[0] ||
+            data?.message ||
+            'Could not send reset link.'
+        )
+        return
+      }
+
+      setMessage(
+        data?.message ||
+          'If an account exists for that email, a password reset link has been sent.'
+      )
+    } catch {
+      setError('Network error while requesting password reset.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault()
+    setError('')
+    setMessage('')
+
+    if (!email.trim() || !token.trim()) {
+      setError('Email and reset token are required.')
+      return
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.')
+      return
+    }
+    if (password !== passwordConfirmation) {
+      setError('Passwords do not match.')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const res = await fetch(`${apiRoot}/auth/reset-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          email: email.trim(),
+          token: token.trim(),
+          password,
+          password_confirmation: passwordConfirmation,
+        }),
+      })
+
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(
+          data?.errors?.email?.[0] ||
+            data?.errors?.password?.[0] ||
+            data?.message ||
+            'Could not reset password.'
+        )
+        return
+      }
+
+      setPassword('')
+      setPasswordConfirmation('')
+      setMessage(
+        data?.message || 'Password reset successful. You can now sign in.'
+      )
+    } catch {
+      setError('Network error while resetting password.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md rounded-3xl bg-white border border-cw-border p-6 sm:p-8 shadow-sm space-y-6">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-widest text-cw-primary">
+            Account Recovery
+          </p>
+          <h1 className="mt-1 text-2xl font-extrabold text-cw-heading">
+            {mode === 'request' ? 'Forgot Password' : 'Reset Password'}
+          </h1>
+          <p className="mt-1 text-sm text-cw-muted">
+            {mode === 'request'
+              ? 'Enter your account email and we will send a reset link.'
+              : 'Enter your reset token and choose a new password.'}
+          </p>
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {message && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+            {message}
+          </div>
+        )}
+
+        {mode === 'request' ? (
+          <form onSubmit={handleRequestLink} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
+                Email Address
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-full bg-cw-primary py-3.5 text-sm font-bold text-white hover:bg-cw-primary-hover transition disabled:opacity-60"
+            >
+              {loading ? 'Sending Link…' : 'Send Reset Link'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleResetPassword} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
+                Email Address
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
+                Reset Token
+              </label>
+              <input
+                type="text"
+                required
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="Paste token from email"
+                className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
+                New Password
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 8 characters"
+                className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
+                Confirm New Password
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={passwordConfirmation}
+                onChange={(e) => setPasswordConfirmation(e.target.value)}
+                placeholder="Repeat new password"
+                className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-full bg-cw-primary py-3.5 text-sm font-bold text-white hover:bg-cw-primary-hover transition disabled:opacity-60"
+            >
+              {loading ? 'Resetting…' : 'Reset Password'}
+            </button>
+          </form>
+        )}
+
+        <div className="flex items-center justify-between text-xs font-semibold pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => {
+              setError('')
+              setMessage('')
+              setMode((m) => (m === 'request' ? 'reset' : 'request'))
+            }}
+            className="text-cw-primary hover:underline"
+          >
+            {mode === 'request' ? 'Have a reset token?' : 'Request new link'}
+          </button>
+
+          <Link to="/login" className="text-slate-600 hover:text-slate-900">
+            ← Back to Sign In
+          </Link>
+        </div>
+      </div>
+    </div>
+  )
+}
