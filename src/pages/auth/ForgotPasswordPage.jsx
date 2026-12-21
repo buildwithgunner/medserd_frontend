@@ -4,7 +4,7 @@ import { API_BASE } from '../../services/api.js'
 
 export default function ForgotPasswordPage() {
   const [searchParams] = useSearchParams()
-  const urlToken = searchParams.get('token') || ''
+  const urlToken = searchParams.get('token') || searchParams.get('code') || ''
   const urlEmail = searchParams.get('email') || ''
 
   const [mode, setMode] = useState(urlToken ? 'reset' : 'request')
@@ -52,7 +52,7 @@ export default function ForgotPasswordPage() {
 
       setMessage(
         data?.message ||
-          'If an account exists for that email, a password reset link has been sent.'
+          'If an account exists for that email, a password reset code has been sent.'
       )
     } catch {
       setError('Network error while requesting password reset.')
@@ -66,8 +66,10 @@ export default function ForgotPasswordPage() {
     setError('')
     setMessage('')
 
-    if (!email.trim() || !token.trim()) {
-      setError('Email and reset token are required.')
+    const cleanCode = token.trim()
+
+    if (!email.trim() || !cleanCode) {
+      setError('Email and reset code are required.')
       return
     }
     if (password.length < 8) {
@@ -89,7 +91,8 @@ export default function ForgotPasswordPage() {
         },
         body: JSON.stringify({
           email: email.trim(),
-          token: token.trim(),
+          code: cleanCode,
+          token: cleanCode,
           password,
           password_confirmation: passwordConfirmation,
         }),
@@ -98,7 +101,9 @@ export default function ForgotPasswordPage() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         setError(
-          data?.errors?.email?.[0] ||
+          data?.errors?.code?.[0] ||
+            data?.errors?.token?.[0] ||
+            data?.errors?.email?.[0] ||
             data?.errors?.password?.[0] ||
             data?.message ||
             'Could not reset password.'
@@ -130,8 +135,8 @@ export default function ForgotPasswordPage() {
           </h1>
           <p className="mt-1 text-sm text-cw-muted">
             {mode === 'request'
-              ? 'Enter your account email and we will send a reset link.'
-              : 'Enter your reset token and choose a new password.'}
+              ? 'Enter your account email and we will send a reset code.'
+              : 'Enter your reset code and choose a new password.'}
           </p>
         </div>
 
@@ -168,7 +173,7 @@ export default function ForgotPasswordPage() {
               disabled={loading}
               className="w-full rounded-full bg-cw-primary py-3.5 text-sm font-bold text-white hover:bg-cw-primary-hover transition disabled:opacity-60"
             >
-              {loading ? 'Sending Link…' : 'Send Reset Link'}
+              {loading ? 'Sending Code…' : 'Send Reset Code'}
             </button>
           </form>
         ) : (
@@ -189,14 +194,14 @@ export default function ForgotPasswordPage() {
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
-                Reset Token
+                Reset Code (OTP)
               </label>
               <input
                 type="text"
                 required
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                placeholder="Paste token from email"
+                placeholder="Paste code from email"
                 className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
               />
             </div>
@@ -251,7 +256,7 @@ export default function ForgotPasswordPage() {
             }}
             className="text-cw-primary hover:underline"
           >
-            {mode === 'request' ? 'Have a reset token?' : 'Request new link'}
+            {mode === 'request' ? 'Have a reset code?' : 'Request new code'}
           </button>
 
           <Link to="/login" className="text-slate-600 hover:text-slate-900">
