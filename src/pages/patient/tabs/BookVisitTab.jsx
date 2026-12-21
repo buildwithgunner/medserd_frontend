@@ -129,6 +129,7 @@ export default function BookVisitTab({
   onGoToBookings,
   onPayEscrow,
   payingBookingId = null,
+  onCancelRequest = null, // optional: parent can abort the in-flight request
 }) {
   const [step, setStep] = useState('home') // 'home' | 'picker'
   const [scheduleLater, setScheduleLater] = useState(false)
@@ -149,6 +150,49 @@ export default function BookVisitTab({
   )
   const lookupSeqRef = useRef(0)
 
+  // ── Requesting / fallback phase ──────────────────────────────────────────
+  // null | 'searching' | 'no_match' | 'timed_out'
+  const [requestPhase, setRequestPhase] = useState(null)
+  const requestTimeoutRef = useRef(null)
+
+  const clearRequestPhase = () => {
+    setRequestPhase(null)
+    if (requestTimeoutRef.current) {
+      clearTimeout(requestTimeoutRef.current)
+      requestTimeoutRef.current = null
+    }
+  }
+
+  const handleCancelRequest = () => {
+    clearRequestPhase()
+    onCancelRequest?.()
+  }
+
+  // Drive phase from the existing submitting prop + soft timeout
+  useEffect(() => {
+    if (submitting) {
+      setRequestPhase('searching')
+
+      // Soft timeout → show “no nearby professional” fallback
+      requestTimeoutRef.current = setTimeout(() => {
+        setRequestPhase('no_match')
+      }, 25_000)
+    } else {
+      // Parent finished (success or error). Clear waiting UI unless we
+      // already moved to a terminal “no_match” state the user still sees.
+      if (requestPhase === 'searching') {
+        clearRequestPhase()
+      }
+    }
+
+    return () => {
+      if (requestTimeoutRef.current) {
+        clearTimeout(requestTimeoutRef.current)
+      }
+    }
+  }, [submitting])
+
+  // ── Location / ranking (unchanged) ───────────────────────────────────────
   const pinLat = toValidNumber(bookingForm.latitude)
   const pinLng = toValidNumber(bookingForm.longitude)
   const resolvedOrigin = useMemo(
@@ -333,6 +377,7 @@ export default function BookVisitTab({
     [originInfo]
   )
 
+  // ── Success screen ───────────────────────────────────────────────────────
   if (bookingSuccess) {
     return (
       <>
@@ -352,6 +397,90 @@ export default function BookVisitTab({
           />
         )}
       </>
+    )
+  }
+
+  // ── REQUESTING / FALLBACK SCREEN ─────────────────────────────────────────
+  if (
+    requestPhase === 'searching' ||
+    requestPhase === 'no_match' ||
+    requestPhase === 'timed_out'
+  ) {
+    const isSearching = requestPhase === 'searching'
+
+    return (
+      <div className="mx-auto max-w-xl flex flex-col items-center justify-center min-h-[60vh] px-4 text-center space-y-6">
+        {/* Spinner / icon */}
+        <div className="relative">
+          <div
+            className={`h-16 w-16 rounded-full border-4 ${
+              isSearching
+                ? 'border-emerald-200 border-t-emerald-600 animate-spin'
+                : 'border-amber-200 border-t-amber-500'
+            }`}
+          />
+          {!isSearching && (
+            <span className="absolute inset-0 flex items-center justify-center text-2xl">
+              🩺
+            </span>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="text-xl font-extrabold text-slate-900">
+            {isSearching
+              ? 'Looking for a nearby clinician…'
+              : 'No nearby professional available right now'}
+          </h2>
+          <p className="text-sm text-slate-500 max-w-xs mx-auto">
+            {isSearching
+              ? 'We’re matching you with a verified clinician. This usually takes under a minute.'
+              : 'We’ll notify you as soon as a clinician opens up in your area. You can also try again later or adjust your location.'}
+          </p>
+        </div>
+
+        {/* Actions */}
+        <div className="flex flex-col sm:flex-row gap-3 w-full max-w-xs">
+          {isSearching ? (
+            <button
+              type="button"
+              onClick={handleCancelRequest}
+              className="w-full rounded-full border border-slate-200 bg-white py-3 text-sm font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel request
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  clearRequestPhase()
+                  setStep('picker')
+                }}
+                className="w-full rounded-full border border-slate-200 bg-white py-3 text-sm font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Change location / filter
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearRequestPhase()
+                  setStep('home')
+                }}
+                className="w-full rounded-full bg-[#15803d] py-3 text-sm font-bold text-white hover:bg-[#166534]"
+              >
+                Done
+              </button>
+            </>
+          )}
+        </div>
+
+        {!isSearching && (
+          <p className="text-[11px] text-slate-400">
+            We’ll send a push / SMS the moment a clinician becomes available.
+          </p>
+        )}
+      </div>
     )
   }
 
