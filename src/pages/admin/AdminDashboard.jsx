@@ -14,6 +14,7 @@ import ProfessionalsTab from './ProfessionalsTab.jsx'
 import BookingsTab from './BookingsTab.jsx'
 import PatientsTab from './PatientsTab.jsx'
 import ServicesTab from './ServicesTab.jsx'
+import RevenueTab from './RevenueTab.jsx'
 import AdminKycReviewTab from './AdminKycReviewTab.jsx'
 
 export default function AdminDashboard({ currentUser: propUser, onSectionChange }) {
@@ -352,6 +353,7 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
     { id: 'bookings', label: '📋 All Home Visits' },
     { id: 'patients', label: '👥 Patients Directory' },
     { id: 'services', label: '🏥 Services & Zones' },
+    { id: 'revenue', label: '💰 Revenue' },
   ]
 
   const secondaryButton =
@@ -481,6 +483,10 @@ export default function AdminDashboard({ currentUser: propUser, onSectionChange 
                   onSaveServiceArea={handleSaveServiceArea}
                   onDeleteServiceArea={handleDeleteServiceArea}
                 />
+              )}
+
+              {tab === 'revenue' && (
+                <RevenueTab bookings={bookings} stats={stats} />
               )}
             </>
           )}
