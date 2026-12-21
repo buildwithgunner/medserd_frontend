@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { API_BASE } from '../../services/api.js'
 
 export default function ForgotPasswordPage() {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const urlToken = searchParams.get('token') || searchParams.get('code') || ''
   const urlEmail = searchParams.get('email') || ''
@@ -12,12 +13,23 @@ export default function ForgotPasswordPage() {
   const [token, setToken] = useState(urlToken)
   const [password, setPassword] = useState('')
   const [passwordConfirmation, setPasswordConfirmation] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const redirectTimerRef = useRef(null)
 
   const apiRoot = useMemo(() => API_BASE.replace(/\/+$/, ''), [])
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current)
+      }
+    }
+  }, [])
 
   const handleRequestLink = async (e) => {
     e.preventDefault()
@@ -45,7 +57,7 @@ export default function ForgotPasswordPage() {
         setError(
           data?.errors?.email?.[0] ||
             data?.message ||
-            'Could not send reset link.'
+            'Could not send reset code.'
         )
         return
       }
@@ -114,8 +126,12 @@ export default function ForgotPasswordPage() {
       setPassword('')
       setPasswordConfirmation('')
       setMessage(
-        data?.message || 'Password reset successful. You can now sign in.'
+        data?.message || 'Password reset successful. Redirecting to sign in…'
       )
+
+      redirectTimerRef.current = setTimeout(() => {
+        navigate('/login', { replace: true })
+      }, 1200)
     } catch {
       setError('Network error while resetting password.')
     } finally {
@@ -210,30 +226,48 @@ export default function ForgotPasswordPage() {
               <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
                 New Password
               </label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 8 characters"
-                className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 8 characters"
+                  className="w-full rounded-xl border border-cw-border pl-4 pr-14 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-cw-muted hover:text-cw-heading transition"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-cw-heading mb-1.5">
                 Confirm New Password
               </label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={passwordConfirmation}
-                onChange={(e) => setPasswordConfirmation(e.target.value)}
-                placeholder="Repeat new password"
-                className="w-full rounded-xl border border-cw-border px-4 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-              />
+              <div className="relative">
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={passwordConfirmation}
+                  onChange={(e) => setPasswordConfirmation(e.target.value)}
+                  placeholder="Repeat new password"
+                  className="w-full rounded-xl border border-cw-border pl-4 pr-14 py-3 text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-cw-muted hover:text-cw-heading transition"
+                >
+                  {showConfirmPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
             </div>
 
             <button
