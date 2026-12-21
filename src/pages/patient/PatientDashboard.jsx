@@ -33,9 +33,10 @@ export default function PatientDashboard({
   showToast: propShowToast,
   onSectionChange,
 }) {
-  const { user: authUser, logout } = useAuth()
+  const { user: authUser, logout, refreshUser } = useAuth()
   const navigate = useNavigate()
-  const user = propUser || authUser
+  const [overrideUser, setOverrideUser] = useState(null)
+  const user = overrideUser || propUser || authUser
 
   // Restore last active tab + filter from sessionStorage
   const [tab, setTab] = useState(() => {
@@ -703,6 +704,17 @@ export default function PatientDashboard({
                 saving={savingProfile}
                 onSubmit={handleSaveProfile}
                 onAvatarUpdated={() => loadDashboard()}
+                onPasswordUpdated={async (updatedUser) => {
+                  setOverrideUser((prev) => ({
+                    ...(prev || user || {}),
+                    ...(updatedUser || {}),
+                    has_password: true,
+                  }))
+                  if (typeof refreshUser === 'function') {
+                    await refreshUser()
+                  }
+                  await loadDashboard()
+                }}
               />
             )}
           </>
