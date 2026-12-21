@@ -219,12 +219,20 @@ export default function LoginPage() {
 
             {/* Password */}
             <div className="min-w-0">
-              <label
-                htmlFor="login-password"
-                className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="login-password"
+                  className="block text-xs font-bold text-cw-heading uppercase tracking-wider"
+                >
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-semibold text-cw-primary hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative min-w-0">
                 <input
                   id="login-password"
