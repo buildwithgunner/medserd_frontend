@@ -43,11 +43,14 @@ export default function ProfileTab({
   const [avatarError, setAvatarError] = useState('')
   const [avatarSuccess, setAvatarSuccess] = useState('')
 
+  const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [savingPw, setSavingPw] = useState(false)
   const [pwError, setPwError] = useState('')
   const [pwSuccess, setPwSuccess] = useState('')
+
+  const hasPassword = user?.has_password !== false
 
   const currentAvatarSrc =
     avatarPreview ||
@@ -113,10 +116,15 @@ export default function ProfileTab({
     }
   }
 
-  const handleSetPassword = async (e) => {
+  const handleSetOrChangePassword = async (e) => {
     e.preventDefault()
     setPwError('')
     setPwSuccess('')
+
+    if (hasPassword && !currentPassword) {
+      setPwError('Please enter your current password.')
+      return
+    }
 
     if (newPassword.length < 8) {
       setPwError('Password must be at least 8 characters.')
@@ -134,37 +142,52 @@ export default function ProfileTab({
       return
     }
 
+    const endpoint = hasPassword ? '/auth/change-password' : '/auth/set-password'
+    const payload = hasPassword
+      ? {
+          current_password: currentPassword,
+          password: newPassword,
+          password_confirmation: confirmPassword,
+        }
+      : {
+          password: newPassword,
+          password_confirmation: confirmPassword,
+        }
+
     setSavingPw(true)
     try {
-      const res = await fetch(`${apiBase}/auth/set-password`, {
+      const res = await fetch(`${apiBase}${endpoint}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
           Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({
-          password: newPassword,
-          password_confirmation: confirmPassword,
-        }),
+        body: JSON.stringify(payload),
       })
 
       const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
         setPwError(
-          data?.errors?.password?.[0] ||
+          data?.errors?.current_password?.[0] ||
+            data?.errors?.password?.[0] ||
             data?.message ||
-            'Could not create password.'
+            (hasPassword
+              ? 'Could not update password.'
+              : 'Could not create password.')
         )
         return
       }
 
+      setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
       setPwSuccess(
         data.message ||
-          'Password created. You can now sign in with email and password or Google.'
+          (hasPassword
+            ? 'Password updated successfully.'
+            : 'Password created. You can now sign in with email and password or Google.')
       )
       onPasswordUpdated?.(data.user || { ...user, has_password: true })
     } catch {
@@ -227,67 +250,7 @@ export default function ProfileTab({
         </label>
       </div>
 
-      {/* Optional Local Password Card for Google / OAuth-only accounts */}
-      {user && user.has_password === false && (
-        <form
-          onSubmit={handleSetPassword}
-          className="p-6 sm:p-8 rounded-3xl bg-white border border-cw-border shadow-xs space-y-4"
-        >
-          <div>
-            <h2 className="text-base font-bold text-cw-heading">
-              Create a Password
-            </h2>
-            <p className="text-xs text-cw-muted mt-0.5">
-              Optional: add a password so you can sign in with email and password
-              or continue with Google.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
-              New Password
-            </label>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="At least 8 characters"
-              minLength={8}
-              required
-              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
-              Confirm Password
-            </label>
-            <input
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Repeat password"
-              minLength={8}
-              required
-              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
-            />
-          </div>
-
-          {pwError && <p className="text-xs text-red-600">{pwError}</p>}
-          {pwSuccess && !pwError && (
-            <p className="text-xs text-emerald-700">{pwSuccess}</p>
-          )}
-
-          <button
-            type="submit"
-            disabled={savingPw}
-            className="px-5 py-3 rounded-full text-xs font-bold bg-cw-primary text-white hover:bg-cw-primary-hover transition disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {savingPw ? 'Saving Password…' : 'Create Password'}
-          </button>
-        </form>
-      )}
-
+      {/* Profile Form */}
       <form
         onSubmit={onSubmit}
         className="p-6 sm:p-8 rounded-3xl bg-white border border-cw-border shadow-xs space-y-5"
@@ -372,6 +335,88 @@ export default function ProfileTab({
           {saving ? 'Saving Changes…' : 'Save Profile Changes →'}
         </button>
       </form>
+
+      {/* Security / Password Card (Create or Change) */}
+      {user && (
+        <form
+          onSubmit={handleSetOrChangePassword}
+          className="p-6 sm:p-8 rounded-3xl bg-white border border-cw-border shadow-xs space-y-4"
+        >
+          <div>
+            <h2 className="text-base font-bold text-cw-heading">
+              {hasPassword ? 'Change Password' : 'Create a Password'}
+            </h2>
+            <p className="text-xs text-cw-muted mt-0.5">
+              {hasPassword
+                ? 'Update your password to keep your account secure.'
+                : 'Optional: add a password so you can sign in with email and password or continue with Google.'}
+            </p>
+          </div>
+
+          {hasPassword && (
+            <div>
+              <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+                Current Password
+              </label>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Enter current password"
+                required
+                className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+              New Password
+            </label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="At least 8 characters"
+              minLength={8}
+              required
+              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-cw-heading uppercase tracking-wider mb-1.5">
+              Confirm Password
+            </label>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Repeat password"
+              minLength={8}
+              required
+              className="w-full px-4 py-3 rounded-xl border border-cw-border bg-white text-sm text-cw-heading focus:outline-none focus:border-cw-primary focus:ring-2 focus:ring-cw-primary/20"
+            />
+          </div>
+
+          {pwError && <p className="text-xs text-red-600">{pwError}</p>}
+          {pwSuccess && !pwError && (
+            <p className="text-xs text-emerald-700">{pwSuccess}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={savingPw}
+            className="px-5 py-3 rounded-full text-xs font-bold bg-cw-primary text-white hover:bg-cw-primary-hover transition disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {savingPw
+              ? 'Saving Password…'
+              : hasPassword
+                ? 'Update Password'
+                : 'Create Password'}
+          </button>
+        </form>
+      )}
     </div>
   )
 }
