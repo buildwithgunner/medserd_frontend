@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { API_BASE } from '../services/api.js'
+import { API_BASE } from '../../services/api.js'
 
 export default function ForgotPasswordPage() {
   const [searchParams] = useSearchParams()
