@@ -1,6 +1,4 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet'
-import L from 'leaflet'
 import {
   MapPin,
   LocateFixed,
@@ -14,6 +12,7 @@ import {
   ChevronRight,
   CreditCard,
   X,
+  Navigation,
 } from 'lucide-react'
 import LiveVisitTracker from '../../../components/LiveVisitTracker.jsx'
 import PaymentMethodModal, { getPaymentMethodLabel } from '../../../components/PaymentMethodModal.jsx'
@@ -22,7 +21,6 @@ import {
   dedupeProfessionals,
   enrichProfessionalsWithProximity,
   formatEtaFromMinutes,
-  getMapTileConfig,
   getRoadRoute,
   isValidCoords,
   lookupStreetAddress,
@@ -37,7 +35,6 @@ import {
   matchesProfessionQuery,
 } from '../../../utils/professions.js'
 
-const DEFAULT_CENTER = [9.0765, 7.3986]
 const FALLBACK_VISIT_PRICE = 15000
 
 const COMMON_CARE_REQUESTS = [
@@ -47,56 +44,6 @@ const COMMON_CARE_REQUESTS = [
   { label: 'Physiotherapist', sub: 'Back pain, rehab, mobility' },
   { label: 'Medical Lab Scientist', sub: 'Home blood & sample tests' },
 ]
-
-const originIcon = L.divIcon({
-  className: '',
-  html: `<div style="display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9999px;background:#ffffff;border:3px solid #14532d;box-shadow:0 3px 10px rgba(0,0,0,0.25);font-size:14px;">🩺</div>`,
-  iconSize: [32, 32],
-  iconAnchor: [16, 16],
-})
-
-const homePinIcon = L.divIcon({
-  className: '',
-  html: `
-    <div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
-      <div style="background:#15803d;color:#ffffff;padding:4px 9px;border-radius:8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.22);margin-bottom:4px;">
-        Visit here
-      </div>
-      <div style="width:16px;height:16px;border-radius:9999px;background:#ffffff;border:5px solid #15803d;box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>
-    </div>
-  `,
-  iconSize: [0, 0],
-  iconAnchor: [0, 0],
-})
-
-function FitRouteBounds({ points, fallbackCenter }) {
-  const map = useMap()
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      map.invalidateSize()
-      if (points.length >= 2) {
-        map.fitBounds(points, { padding: [44, 44], maxZoom: 16 })
-      } else if (points.length === 1) {
-        map.setView(points[0], 15)
-      } else if (fallbackCenter) {
-        map.setView(fallbackCenter, 13)
-      }
-    }, 100)
-    return () => clearTimeout(timer)
-  }, [map, points, fallbackCenter])
-
-  return null
-}
-
-function ClickToPick({ onPick }) {
-  useMapEvents({
-    click(e) {
-      onPick(e.latlng.lat, e.latlng.lng)
-    },
-  })
-  return null
-}
 
 function resolveClinicianPrice(professional, selectedService) {
   const servicePrice = toValidNumber(selectedService?.base_price)
@@ -114,6 +61,123 @@ function resolveClinicianPrice(professional, selectedService) {
   return { amount: FALLBACK_VISIT_PRICE, unit: '' }
 }
 
+/**
+ * Uber/Bolt-style live tracking card.
+ * Pure CSS/SVG — no Leaflet. Fully unmounts when closed.
+ * Uses isolate + z-0 so it never leaks stacking context.
+ */
+function LiveRouteCard({
+  patientLabel = 'Your location',
+  clinicianLabel = 'Clinician',
+  distanceKm = null,
+  durationMin = null,
+  etaLabel = '—',
+  onClose,
+}) {
+  return (
+    <div className="relative z-0 isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg">
+      {/* Dark map-like background with subtle grid */}
+      <div
+        className="absolute inset-0 opacity-[0.07]"
+        style={{
+          backgroundImage:
+            'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+        }}
+      />
+
+      {/* Content */}
+      <div className="relative px-4 pt-4 pb-5">
+        {/* Top row: ETA pill + close */}
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1.5">
+            <Navigation className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="text-xs font-bold text-emerald-300">
+              {distanceKm != null ? `${distanceKm} km` : '—'}
+              {' · '}
+              {durationMin != null ? `~${durationMin} min` : etaLabel}
+            </span>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white transition"
+              aria-label="Close route preview"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Route visualization (SVG) */}
+        <div className="relative h-36 w-full mb-4">
+          <svg
+            viewBox="0 0 320 140"
+            className="h-full w-full"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            {/* Soft route glow */}
+            <path
+              d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
+              stroke="#10b981"
+              strokeWidth="8"
+              strokeOpacity="0.15"
+              strokeLinecap="round"
+            />
+            {/* Main route line */}
+            <path
+              d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
+              stroke="#34d399"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeDasharray="6 4"
+              className="animate-[dash_1.2s_linear_infinite]"
+            />
+            {/* Clinician marker (start) */}
+            <circle cx="40" cy="110" r="10" fill="#14532d" stroke="#34d399" strokeWidth="2.5" />
+            <text x="40" y="114" textAnchor="middle" fontSize="10" fill="#fff">
+              🩺
+            </text>
+            {/* Patient / visit marker (end) */}
+            <circle cx="280" cy="110" r="10" fill="#15803d" stroke="#fff" strokeWidth="2.5" />
+            <circle cx="280" cy="110" r="4" fill="#fff" />
+          </svg>
+
+          {/* Labels under the SVG */}
+          <div className="absolute left-0 bottom-0 right-0 flex justify-between px-1 pointer-events-none">
+            <span className="text-[10px] font-semibold text-slate-400 truncate max-w-[120px]">
+              {clinicianLabel}
+            </span>
+            <span className="text-[10px] font-semibold text-slate-400 truncate max-w-[120px] text-right">
+              {patientLabel}
+            </span>
+          </div>
+        </div>
+
+        {/* Bottom status strip */}
+        <div className="flex items-center gap-2 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
+          <span className="relative flex h-2.5 w-2.5">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+          </span>
+          <p className="text-xs font-medium text-slate-300">
+            Live route · ETA {etaLabel}
+          </p>
+        </div>
+      </div>
+
+      {/* Tiny keyframe for dashed line motion (scoped via style tag is fine) */}
+      <style>{`
+        @keyframes dash {
+          to { stroke-dashoffset: -20; }
+        }
+      `}</style>
+    </div>
+  )
+}
+
 export default function BookVisitTab({
   user = null,
   patientOrigin = null,
@@ -129,11 +193,11 @@ export default function BookVisitTab({
   onGoToBookings,
   onPayEscrow,
   payingBookingId = null,
-  onCancelRequest = null, // optional: parent can abort the in-flight request
+  onCancelRequest = null,
 }) {
   const [step, setStep] = useState('home') // 'home' | 'picker'
   const [scheduleLater, setScheduleLater] = useState(false)
-  const [showMapDrawer, setShowMapDrawer] = useState(false)
+  const [showRouteCard, setShowRouteCard] = useState(false)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('paystack')
   const [gpsCoords, setGpsCoords] = useState(null)
@@ -151,7 +215,6 @@ export default function BookVisitTab({
   const lookupSeqRef = useRef(0)
 
   // ── Requesting / fallback phase ──────────────────────────────────────────
-  // null | 'searching' | 'no_match' | 'timed_out'
   const [requestPhase, setRequestPhase] = useState(null)
   const requestTimeoutRef = useRef(null)
 
@@ -168,18 +231,15 @@ export default function BookVisitTab({
     onCancelRequest?.()
   }
 
-  // Drive phase from the existing submitting prop + soft timeout
   useEffect(() => {
     if (submitting) {
       setRequestPhase('searching')
-
-      // Soft timeout → show “no nearby professional” fallback
+      // Also tear down any open route card on submit
+      setShowRouteCard(false)
       requestTimeoutRef.current = setTimeout(() => {
         setRequestPhase('no_match')
       }, 25_000)
     } else {
-      // Parent finished (success or error). Clear waiting UI unless we
-      // already moved to a terminal “no_match” state the user still sees.
       if (requestPhase === 'searching') {
         clearRequestPhase()
       }
@@ -192,7 +252,41 @@ export default function BookVisitTab({
     }
   }, [submitting])
 
-  // ── Location / ranking (unchanged) ───────────────────────────────────────
+  // ── Clear selection + route card (full cleanup) ──────────────────────────
+  const handleClearSelection = () => {
+    setBookingForm((prev) => ({
+      ...prev,
+      professional_id: '',
+    }))
+    setShowRouteCard(false)
+    setRouteInfo(null)
+    setEtaLabel('—')
+  }
+
+  const handleBackToHome = () => {
+    handleClearSelection()
+    setStep('home')
+  }
+
+  // Toggle select / unselect a clinician
+  const handleSelectClinician = (clinicianId) => {
+    const idStr = String(clinicianId)
+    setBookingForm((prev) => {
+      const currentlySelected = String(prev.professional_id) === idStr
+      if (currentlySelected) {
+        // Unselect → also hide route card
+        setShowRouteCard(false)
+        setRouteInfo(null)
+        setEtaLabel('—')
+        return { ...prev, professional_id: '' }
+      }
+      // Select → open route card
+      setShowRouteCard(true)
+      return { ...prev, professional_id: idStr }
+    })
+  }
+
+  // ── Location / ranking ───────────────────────────────────────────────────
   const pinLat = toValidNumber(bookingForm.latitude)
   const pinLng = toValidNumber(bookingForm.longitude)
   const resolvedOrigin = useMemo(
@@ -253,8 +347,13 @@ export default function BookVisitTab({
     return displayProfessional._origin || resolveProfessionalOrigin(displayProfessional)
   }, [displayProfessional])
 
+  // Fetch road route only when we have a selected clinician + coords
   useEffect(() => {
-    if (!hasCoords || !originInfo) return
+    if (!hasCoords || !originInfo || !selectedProfessional) {
+      setRouteInfo(null)
+      setEtaLabel('—')
+      return
+    }
     const controller = new AbortController()
 
     getRoadRoute(originInfo.lat, originInfo.lng, lat, lng, {
@@ -268,7 +367,7 @@ export default function BookVisitTab({
     return () => {
       controller.abort()
     }
-  }, [hasCoords, originInfo, lat, lng])
+  }, [hasCoords, originInfo, lat, lng, selectedProfessional])
 
   const updatePinAndLookupAddress = async (newLat, newLng) => {
     const seq = ++lookupSeqRef.current
@@ -329,8 +428,8 @@ export default function BookVisitTab({
           type: 'err',
           text:
             err.code === err.PERMISSION_DENIED
-              ? 'Location permission denied. Tap the map pin to pick your location.'
-              : 'Could not detect GPS. Tap the map pin to pick your location.',
+              ? 'Location permission denied. Type your address instead.'
+              : 'Could not detect GPS. Type your address or landmark.',
         })
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -354,28 +453,15 @@ export default function BookVisitTab({
         professional_id: String(matchingProfessionals[0].id),
       }))
     }
+    // Tear down route card before submit
+    setShowRouteCard(false)
     onSubmit(e)
   }
 
-  const activeRoute = hasCoords && originInfo ? routeInfo : null
+  const activeRoute = hasCoords && originInfo && selectedProfessional ? routeInfo : null
   const selectedPrice = selectedProfessional
     ? resolveClinicianPrice(selectedProfessional, selectedService)
     : null
-
-  const boundsPoints = useMemo(() => {
-    if (!hasCoords) return []
-    if (!originInfo) return [[lat, lng]]
-    if (activeRoute?.coordinates?.length > 1) return activeRoute.coordinates
-    return [
-      [originInfo.lat, originInfo.lng],
-      [lat, lng],
-    ]
-  }, [hasCoords, originInfo, activeRoute, lat, lng])
-
-  const fallbackCenter = useMemo(
-    () => (originInfo ? [originInfo.lat, originInfo.lng] : DEFAULT_CENTER),
-    [originInfo]
-  )
 
   // ── Success screen ───────────────────────────────────────────────────────
   if (bookingSuccess) {
@@ -410,7 +496,6 @@ export default function BookVisitTab({
 
     return (
       <div className="mx-auto max-w-xl flex flex-col items-center justify-center min-h-[60vh] px-4 text-center space-y-6">
-        {/* Spinner / icon */}
         <div className="relative">
           <div
             className={`h-16 w-16 rounded-full border-4 ${
@@ -439,7 +524,6 @@ export default function BookVisitTab({
           </p>
         </div>
 
-        {/* Actions */}
         <div className="flex flex-col sm:flex-row gap-3 w-full max-w-xs">
           {isSearching ? (
             <button
@@ -492,7 +576,6 @@ export default function BookVisitTab({
   if (step === 'home') {
     return (
       <div className="mx-auto max-w-xl space-y-5">
-        {/* Greeting Header */}
         <header className="pt-1">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
             {firstName ? `Great to see you, ${firstName}.` : 'Great to see you.'}
@@ -502,7 +585,6 @@ export default function BookVisitTab({
           </p>
         </header>
 
-        {/* 3 Compact Quick-Action Cards */}
         <div className="grid grid-cols-3 gap-2.5">
           <button
             type="button"
@@ -541,7 +623,6 @@ export default function BookVisitTab({
           </button>
         </div>
 
-        {/* Prominent Search Pill + Later Toggle */}
         <div className="relative">
           <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white p-2 pl-4 shadow-sm focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-100">
             <Search className="h-4 w-4 shrink-0 text-slate-500" />
@@ -576,7 +657,6 @@ export default function BookVisitTab({
             </button>
           </div>
 
-          {/* Predictive Profession Suggestions */}
           {showSuggestions && suggestions.length > 0 && (
             <div className="absolute left-0 right-0 top-full mt-2 z-30 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
               {suggestions.map((sug) => (
@@ -594,7 +674,6 @@ export default function BookVisitTab({
           )}
         </div>
 
-        {/* Optional Scheduled Date/Time Pill when Later is toggled */}
         {scheduleLater && (
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-center justify-between gap-3">
             <span className="text-xs font-bold text-emerald-900">Preferred time</span>
@@ -610,7 +689,6 @@ export default function BookVisitTab({
           </div>
         )}
 
-        {/* Recent / Common Care Requests */}
         <div className="space-y-2">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
             Common Care Requests
@@ -644,14 +722,15 @@ export default function BookVisitTab({
   }
 
   // =========================================================================
-  // SCREEN 2 — VISIT LOCATION & NEARBY CLINICIANS (+ SCREEN 3 PAYMENT MODAL)
+  // SCREEN 2 — VISIT LOCATION & NEARBY CLINICIANS (+ PAYMENT MODAL)
+  // No react-leaflet / MapContainer — zero Leaflet pane leaks
   // =========================================================================
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => setStep('home')}
+          onClick={handleBackToHome}
           className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -663,9 +742,8 @@ export default function BookVisitTab({
       </div>
 
       <form onSubmit={handleFormSubmit} noValidate className="space-y-4">
-        {/* Clean Two-Row Rounded Card */}
+        {/* Address + GPS row */}
         <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden divide-y divide-slate-100">
-          {/* Row 1: Patient Pinned / GPS Visit Location */}
           <div className="flex items-center gap-3 px-4 py-3">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-600 ring-4 ring-emerald-100" />
             <input
@@ -676,7 +754,7 @@ export default function BookVisitTab({
               onChange={(e) =>
                 setBookingForm({ ...bookingForm, address: e.target.value })
               }
-              placeholder="Enter visit address or tap pin"
+              placeholder="Enter visit address or landmark"
               className="w-full bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
             <button
@@ -688,22 +766,9 @@ export default function BookVisitTab({
             >
               {locLoading ? '…' : 'GPS'}
             </button>
-            <button
-              type="button"
-              onClick={() => setShowMapDrawer((v) => !v)}
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
-                showMapDrawer
-                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-              }`}
-              title="Adjust pin on map"
-              aria-label="Adjust pin on map"
-            >
-              <MapPin className="h-4 w-4" />
-            </button>
           </div>
 
-          {/* Row 2: Selected Healthcare Profession / Keyword */}
+          {/* Profession filter row */}
           <div className="flex items-center gap-3 px-4 py-3 bg-slate-50/50">
             <Search className="h-4 w-4 shrink-0 text-slate-400" />
             <input
@@ -761,77 +826,16 @@ export default function BookVisitTab({
           </div>
         )}
 
-        {/* Expandable Pin-Adjust Map */}
-        {showMapDrawer && (
-          <div className="relative h-60 w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm">
-            <MapContainer
-              center={hasCoords ? [lat, lng] : fallbackCenter}
-              zoom={hasCoords ? 15 : 13}
-              className="h-full w-full z-0"
-              scrollWheelZoom
-              zoomControl={false}
-            >
-              <TileLayer {...getMapTileConfig()} />
-              <FitRouteBounds points={boundsPoints} fallbackCenter={fallbackCenter} />
-              <ClickToPick
-                onPick={(pLat, pLng) => {
-                  setGpsCoords(null)
-                  updatePinAndLookupAddress(pLat, pLng)
-                }}
-              />
-
-              {originInfo && (
-                <Marker position={[originInfo.lat, originInfo.lng]} icon={originIcon}>
-                  <Popup>{originInfo.label}</Popup>
-                </Marker>
-              )}
-
-              {hasCoords && (
-                <Marker
-                  position={[lat, lng]}
-                  icon={homePinIcon}
-                  draggable
-                  eventHandlers={{
-                    dragend(e) {
-                      const pos = e.target.getLatLng()
-                      setGpsCoords(null)
-                      updatePinAndLookupAddress(pos.lat, pos.lng)
-                    },
-                  }}
-                >
-                  <Popup>{bookingForm.address || 'Visit location'}</Popup>
-                </Marker>
-              )}
-
-              {hasCoords && originInfo && activeRoute?.coordinates?.length > 1 && (
-                <Polyline
-                  positions={activeRoute.coordinates}
-                  pathOptions={{
-                    color: '#14532d',
-                    weight: 4,
-                    opacity: 0.9,
-                    dashArray: activeRoute.isFallback ? '8 8' : undefined,
-                  }}
-                />
-              )}
-            </MapContainer>
-
-            {hasCoords && originInfo && activeRoute?.distanceKm != null && (
-              <div className="absolute left-3 top-3 z-10 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-slate-800 shadow-md">
-                {activeRoute.distanceKm} km · ~{activeRoute.durationMin} min
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleUseCurrentLocation}
-              disabled={locLoading}
-              className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-[#15803d] px-3.5 py-2 text-xs font-bold text-white shadow-md hover:bg-[#166534]"
-            >
-              <LocateFixed className="h-3.5 w-3.5" />
-              {locLoading ? 'Locating…' : 'Use My Location'}
-            </button>
-          </div>
+        {/* Uber/Bolt-style live route card — only mounts when open + clinician selected */}
+        {showRouteCard && selectedProfessional && (
+          <LiveRouteCard
+            patientLabel={bookingForm.address || 'Your location'}
+            clinicianLabel={formatProfessionalName(selectedProfessional)}
+            distanceKm={activeRoute?.distanceKm ?? selectedProfessional._distanceKm ?? null}
+            durationMin={activeRoute?.durationMin ?? selectedProfessional._etaMin ?? null}
+            etaLabel={etaLabel}
+            onClose={() => setShowRouteCard(false)}
+          />
         )}
 
         {/* Nearby Available Clinicians List */}
@@ -840,7 +844,7 @@ export default function BookVisitTab({
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Nearby Clinicians ({matchingProfessionals.length})
             </span>
-            {hasCoords && activeRoute?.durationMin != null && displayProfessional && (
+            {hasCoords && activeRoute?.durationMin != null && selectedProfessional && (
               <span className="text-xs font-bold text-emerald-700">
                 {activeRoute.distanceKm} km · ~{activeRoute.durationMin} min (ETA {etaLabel})
               </span>
@@ -865,12 +869,7 @@ export default function BookVisitTab({
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => {
-                      setBookingForm((prev) => ({
-                        ...prev,
-                        professional_id: String(p.id),
-                      }))
-                    }}
+                    onClick={() => handleSelectClinician(p.id)}
                     className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition ${
                       isSelected
                         ? 'bg-emerald-50/90 ring-1 ring-inset ring-emerald-500'
@@ -919,7 +918,7 @@ export default function BookVisitTab({
                           isSelected ? 'text-emerald-700' : 'text-slate-400'
                         }`}
                       >
-                        {isSelected ? 'Selected' : 'Select'}
+                        {isSelected ? 'Selected · tap to clear' : 'Select'}
                       </span>
                     </div>
                   </button>
@@ -949,14 +948,24 @@ export default function BookVisitTab({
             </button>
 
             {selectedProfessional && selectedPrice && (
-              <div className="text-right">
-                <p className="text-[11px] text-slate-500 truncate max-w-[160px]">
-                  {formatProfessionalName(selectedProfessional)}
-                </p>
-                <p className="text-sm font-extrabold text-slate-900">
-                  ₦{Number(selectedPrice.amount).toLocaleString()}
-                  {selectedPrice.unit}
-                </p>
+              <div className="flex items-center gap-2">
+                <div className="text-right">
+                  <p className="text-[11px] text-slate-500 truncate max-w-[140px]">
+                    {formatProfessionalName(selectedProfessional)}
+                  </p>
+                  <p className="text-sm font-extrabold text-slate-900">
+                    ₦{Number(selectedPrice.amount).toLocaleString()}
+                    {selectedPrice.unit}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-800"
+                  title="Clear selection"
+                >
+                  Clear
+                </button>
               </div>
             )}
           </div>
@@ -975,7 +984,7 @@ export default function BookVisitTab({
         </div>
       </form>
 
-      {/* SCREEN 3 — PAYMENT METHOD MODAL */}
+      {/* Payment method modal */}
       <PaymentMethodModal
         isOpen={showPaymentModal}
         selectedMethod={paymentMethod}

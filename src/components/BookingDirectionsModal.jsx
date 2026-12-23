@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-leaflet'
-import L from 'leaflet'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import mapboxgl from 'mapbox-gl'
+import 'mapbox-gl/dist/mapbox-gl.css'
 import {
   Navigation,
   MapPin,
@@ -13,50 +13,34 @@ import {
 import {
   extractLatLng,
   formatEtaFromMinutes,
-  getMapTileConfig,
   getRoadRoute,
   parseLocateGuide,
 } from '../utils/location.js'
 import { useInterpolatedPosition } from '../utils/liveTracking.js'
+import { fetchDrivingRoute } from '../services/mapboxDirections.js'
 
-const clinicianIcon = L.divIcon({
-  className: '',
-  html: `<div style="display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9999px;background:#ffffff;border:3px solid #14532d;box-shadow:0 3px 10px rgba(0,0,0,0.25);font-size:14px;">🩺</div>`,
-  iconSize: [32, 32],
-  iconAnchor: [16, 16],
-})
+const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || ''
+mapboxgl.accessToken = MAPBOX_TOKEN
 
-const patientPinIcon = L.divIcon({
-  className: '',
-  html: `
-    <div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
-      <div style="background:#15803d;color:#ffffff;padding:4px 9px;border-radius:8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.22);margin-bottom:4px;">
-        Patient
-      </div>
-      <div style="width:16px;height:16px;border-radius:9999px;background:#ffffff;border:5px solid #15803d;box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>
+function createClinicianMarkerEl() {
+  const el = document.createElement('div')
+  el.style.cssText =
+    'display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9999px;background:#ffffff;border:3px solid #14532d;box-shadow:0 3px 10px rgba(0,0,0,0.25);font-size:14px;cursor:pointer;'
+  el.textContent = '🩺'
+  return el
+}
+
+function createPatientMarkerEl() {
+  const wrap = document.createElement('div')
+  wrap.style.cssText =
+    'position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);pointer-events:none;'
+  wrap.innerHTML = `
+    <div style="background:#15803d;color:#ffffff;padding:4px 9px;border-radius:8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.22);margin-bottom:4px;">
+      Patient
     </div>
-  `,
-  iconSize: [0, 0],
-  iconAnchor: [0, 0],
-})
-
-function FitRouteBounds({ points, recenterSignal }) {
-  const map = useMap()
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      map.invalidateSize()
-      if (points.length >= 2) {
-        map.fitBounds(points, { padding: [44, 44], maxZoom: 16 })
-      } else if (points.length === 1) {
-        map.setView(points[0], 15)
-      }
-    }, 100)
-
-    return () => clearTimeout(timer)
-  }, [map, points, recenterSignal])
-
-  return null
+    <div style="width:16px;height:16px;border-radius:9999px;background:#ffffff;border:5px solid #15803d;box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>
+  `
+  return wrap
 }
 
 export default function BookingDirectionsModal({
@@ -78,6 +62,13 @@ export default function BookingDirectionsModal({
   const [confirmingArrival, setConfirmingArrival] = useState(false)
   const [arrivalConfirmed, setArrivalConfirmed] = useState(false)
   const [recenterSignal, setRecenterSignal] = useState(0)
+  const [mapReady, setMapReady] = useState(false)
+
+  const mapContainerRef = useRef(null)
+  const mapRef = useRef(null)
+  const clinicianMarkerRef = useRef(null)
+  const patientMarkerRef = useRef(null)
+  const hasFittedRef = useRef(false)
 
   const liveCoords = propOrigin || geoOrigin
   const animatedClinicianPos = useInterpolatedPosition(liveCoords, 900)
@@ -102,26 +93,55 @@ export default function BookingDirectionsModal({
     }
   }, [isOpen, propOrigin])
 
-  useEffect(() => {
-    if (!isOpen || !hasDest || liveCoords?.lat == null || liveCoords?.lng == null) {
-      return
-    }
-
-    const controller = new AbortController()
-    getRoadRoute(liveCoords.lat, liveCoords.lng, destLat, destLng, {
-      signal: controller.signal,
-    }).then((res) => {
-      if (controller.signal.aborted) return
-      setRoute(res)
-      setEtaLabel(formatEtaFromMinutes(res.durationMin))
-    })
-
-    return () => {
-      controller.abort()
-    }
-  }, [isOpen, hasDest, liveCoords, destLat, destLng])
-
   const hasOrigin = liveCoords?.lat != null && liveCoords?.lng != null
+
+  useEffect(() => {
+    if (!isOpen || !hasDest || !hasOrigin) return
+    const controller = new AbortController()
+
+    const loadRoute = async () => {
+      try {
+        if (MAPBOX_TOKEN) {
+          const mb = await fetchDrivingRoute(
+            { lng: Number(liveCoords.lng), lat: Number(liveCoords.lat) },
+            { lng: destLng, lat: destLat },
+            controller.signal
+          )
+          if (controller.signal.aborted) return
+          if (mb?.routeGeoJson?.geometry?.coordinates?.length > 1) {
+            const durationMin = Math.max(1, Math.round(mb.durationSeconds / 60))
+            const distanceKm = Number((mb.distanceMeters / 1000).toFixed(1))
+            const latLngCoords = mb.routeGeoJson.geometry.coordinates.map(([lng, lat]) => [
+              lat,
+              lng,
+            ])
+            setRoute({
+              coordinates: latLngCoords,
+              geojson: mb.routeGeoJson,
+              durationMin,
+              distanceKm,
+              isFallback: false,
+            })
+            setEtaLabel(mb.etaText || formatEtaFromMinutes(durationMin))
+            return
+          }
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') return
+      }
+
+      const fallback = await getRoadRoute(liveCoords.lat, liveCoords.lng, destLat, destLng, {
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      setRoute(fallback)
+      setEtaLabel(formatEtaFromMinutes(fallback?.durationMin))
+    }
+
+    loadRoute()
+    return () => controller.abort()
+  }, [isOpen, hasDest, hasOrigin, liveCoords, destLat, destLng])
+
   const activeRoute = hasOrigin ? route : null
   const activeEta = hasOrigin ? etaLabel : '—'
 
@@ -131,6 +151,7 @@ export default function BookingDirectionsModal({
       (activeRoute.durationMin != null && activeRoute.durationMin <= 3))
 
   const locateGuide = useMemo(() => parseLocateGuide(booking), [booking])
+  const fullAddress = locateGuide.streetAddress
 
   const boundsPoints = useMemo(() => {
     if (activeRoute?.coordinates?.length > 1) return activeRoute.coordinates
@@ -140,9 +161,155 @@ export default function BookingDirectionsModal({
     ]
   }, [activeRoute, hasOrigin, liveCoords, hasDest, destLat, destLng])
 
+  // Init Mapbox GL instance when modal opens with a destination
+  useEffect(() => {
+    if (!isOpen || !hasDest || !MAPBOX_TOKEN || !mapContainerRef.current || mapRef.current) {
+      return
+    }
+
+    const map = new mapboxgl.Map({
+      container: mapContainerRef.current,
+      style: 'mapbox://styles/mapbox/navigation-day-v1',
+      center: [destLng, destLat],
+      zoom: 15,
+      pitch: 25,
+    })
+
+    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right')
+
+    map.on('load', () => {
+      map.addSource('route', {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: [] },
+        },
+      })
+
+      map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: 'route',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#14532d',
+          'line-width': 4.5,
+          'line-opacity': 0.9,
+        },
+      })
+
+      setMapReady(true)
+    })
+
+    mapRef.current = map
+    return () => {
+      clinicianMarkerRef.current?.remove()
+      patientMarkerRef.current?.remove()
+      clinicianMarkerRef.current = null
+      patientMarkerRef.current = null
+      map.remove()
+      mapRef.current = null
+      setMapReady(false)
+      hasFittedRef.current = false
+    }
+  }, [isOpen, hasDest, destLat, destLng])
+
+  // Patient destination marker
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady || !hasDest) return
+
+    const lngLat = [destLng, destLat]
+    if (!patientMarkerRef.current) {
+      const popup = new mapboxgl.Popup({ offset: 24 }).setText(
+        fullAddress || 'Patient location'
+      )
+      patientMarkerRef.current = new mapboxgl.Marker({ element: createPatientMarkerEl() })
+        .setLngLat(lngLat)
+        .setPopup(popup)
+        .addTo(map)
+    } else {
+      patientMarkerRef.current.setLngLat(lngLat)
+    }
+  }, [mapReady, hasDest, destLat, destLng, fullAddress])
+
+  // Animated clinician marker
+  useEffect(() => {
+    const map = mapRef.current
+    const pos = animatedClinicianPos || liveCoords
+    if (!map || !mapReady || !pos) return
+
+    const lat = Array.isArray(pos) ? pos[0] : pos.lat
+    const lng = Array.isArray(pos) ? pos[1] : pos.lng
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+
+    if (!clinicianMarkerRef.current) {
+      const popup = new mapboxgl.Popup({ offset: 22 }).setText('You')
+      clinicianMarkerRef.current = new mapboxgl.Marker({
+        element: createClinicianMarkerEl(),
+      })
+        .setLngLat([lng, lat])
+        .setPopup(popup)
+        .addTo(map)
+    } else {
+      clinicianMarkerRef.current.setLngLat([lng, lat])
+    }
+  }, [mapReady, animatedClinicianPos, liveCoords])
+
+  // Route polyline
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    const source = map.getSource('route')
+    if (!source) return
+
+    const geojson =
+      activeRoute?.geojson ||
+      (activeRoute?.coordinates?.length > 1
+        ? {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: activeRoute.coordinates.map(([lat, lng]) => [lng, lat]),
+            },
+          }
+        : {
+            type: 'Feature',
+            properties: {},
+            geometry: { type: 'LineString', coordinates: [] },
+          })
+
+    source.setData(geojson)
+    map.setPaintProperty(
+      'route-line',
+      'line-dasharray',
+      activeRoute?.isFallback ? [2, 2] : [1, 0]
+    )
+  }, [mapReady, activeRoute])
+
+  // Fit bounds on open/route arrival and on recenter button
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady || boundsPoints.length === 0) return
+
+    const shouldFit = !hasFittedRef.current || recenterSignal > 0
+    if (!shouldFit) return
+
+    if (boundsPoints.length >= 2) {
+      const bounds = new mapboxgl.LngLatBounds()
+      boundsPoints.forEach(([lat, lng]) => bounds.extend([lng, lat]))
+      map.fitBounds(bounds, { padding: 48, maxZoom: 16, duration: 600 })
+    } else {
+      const [lat, lng] = boundsPoints[0]
+      map.easeTo({ center: [lng, lat], zoom: 15, duration: 500 })
+    }
+    hasFittedRef.current = true
+  }, [mapReady, boundsPoints, recenterSignal])
+
   if (!isOpen || !booking) return null
 
-  const fullAddress = locateGuide.streetAddress
   const mapsUrl = hasDest
     ? hasOrigin
       ? `https://www.google.com/maps/dir/?api=1&origin=${liveCoords.lat},${liveCoords.lng}&destination=${destLat},${destLng}&travelmode=driving`
@@ -172,40 +339,13 @@ export default function BookingDirectionsModal({
         {/* Clean Map */}
         <div className="relative h-72 sm:h-80 w-full bg-slate-100 shrink-0">
           {hasDest ? (
-            <MapContainer
-              center={[destLat, destLng]}
-              zoom={15}
-              className="h-full w-full z-0"
-              zoomControl={false}
-            >
-              <TileLayer {...getMapTileConfig()} />
-              <FitRouteBounds points={boundsPoints} recenterSignal={recenterSignal} />
-
-              {animatedClinicianPos && (
-                <Marker
-                  position={animatedClinicianPos}
-                  icon={clinicianIcon}
-                >
-                  <Popup>You</Popup>
-                </Marker>
-              )}
-
-              <Marker position={[destLat, destLng]} icon={patientPinIcon}>
-                <Popup>{fullAddress || 'Patient location'}</Popup>
-              </Marker>
-
-              {activeRoute?.coordinates?.length > 1 && (
-                <Polyline
-                  positions={activeRoute.coordinates}
-                  pathOptions={{
-                    color: '#14532d',
-                    weight: 4,
-                    opacity: 0.9,
-                    dashArray: activeRoute.isFallback ? '8 8' : undefined,
-                  }}
-                />
-              )}
-            </MapContainer>
+            MAPBOX_TOKEN ? (
+              <div ref={mapContainerRef} className="h-full w-full" />
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs font-semibold text-amber-800 bg-amber-50">
+                Missing VITE_MAPBOX_TOKEN — add it to .env and Vercel, then redeploy.
+              </div>
+            )
           ) : (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center text-sm text-slate-500">
               <p className="font-semibold text-slate-700">No GPS pin on this booking</p>
@@ -224,7 +364,7 @@ export default function BookingDirectionsModal({
             <X className="h-5 w-5" />
           </button>
 
-          {hasDest && (
+          {hasDest && MAPBOX_TOKEN && (
             <button
               type="button"
               onClick={() => setRecenterSignal((s) => s + 1)}
