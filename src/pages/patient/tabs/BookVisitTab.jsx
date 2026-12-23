@@ -168,7 +168,6 @@ function LiveRouteCard({
         </div>
       </div>
 
-      {/* Tiny keyframe for dashed line motion (scoped via style tag is fine) */}
       <style>{`
         @keyframes dash {
           to { stroke-dashoffset: -20; }
@@ -234,7 +233,6 @@ export default function BookVisitTab({
   useEffect(() => {
     if (submitting) {
       setRequestPhase('searching')
-      // Also tear down any open route card on submit
       setShowRouteCard(false)
       requestTimeoutRef.current = setTimeout(() => {
         setRequestPhase('no_match')
@@ -274,13 +272,11 @@ export default function BookVisitTab({
     setBookingForm((prev) => {
       const currentlySelected = String(prev.professional_id) === idStr
       if (currentlySelected) {
-        // Unselect → also hide route card
         setShowRouteCard(false)
         setRouteInfo(null)
         setEtaLabel('—')
         return { ...prev, professional_id: '' }
       }
-      // Select → open route card
       setShowRouteCard(true)
       return { ...prev, professional_id: idStr }
     })
@@ -398,9 +394,14 @@ export default function BookVisitTab({
     }
   }
 
+  // ── Fix 2: GPS no longer hangs ───────────────────────────────────────────
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
-      setLocStatus({ type: 'err', text: 'Geolocation is not supported in this browser.' })
+      setLocLoading(false)
+      setLocStatus({
+        type: 'err',
+        text: 'Geolocation is not supported in this browser. Enter your address manually.',
+      })
       return
     }
 
@@ -409,30 +410,40 @@ export default function BookVisitTab({
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        // Always clear the "Detecting…" message first
+        setLocStatus(null)
+        setLocLoading(false)
+
         const nextFix = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
         }
+
         if (shouldAcceptGpsFix(gpsCoords, nextFix)) {
           setGpsCoords(nextFix)
           await updatePinAndLookupAddress(nextFix.lat, nextFix.lng)
         } else if (!bookingForm.address && isValidCoords(nextFix.lat, nextFix.lng)) {
           await updatePinAndLookupAddress(nextFix.lat, nextFix.lng)
         }
-        setLocLoading(false)
       },
       (err) => {
         setLocLoading(false)
         setLocStatus({
           type: 'err',
           text:
-            err.code === err.PERMISSION_DENIED
-              ? 'Location permission denied. Type your address instead.'
-              : 'Could not detect GPS. Type your address or landmark.',
+            err.code === 1 // PERMISSION_DENIED
+              ? 'Location permission denied. Enter your address manually.'
+              : err.code === 3 // TIMEOUT
+              ? 'GPS timed out. Enter your address or try again.'
+              : 'Could not detect GPS location. Enter your address manually.',
         })
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      {
+        enableHighAccuracy: false, // avoid hanging on desktop / Wi-Fi
+        timeout: 8000,             // fail fast after 8s
+        maximumAge: 60000,         // accept a recent cached fix
+      }
     )
   }
 
@@ -453,7 +464,6 @@ export default function BookVisitTab({
         professional_id: String(matchingProfessionals[0].id),
       }))
     }
-    // Tear down route card before submit
     setShowRouteCard(false)
     onSubmit(e)
   }
