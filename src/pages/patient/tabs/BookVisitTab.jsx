@@ -63,7 +63,8 @@ function resolveClinicianPrice(professional, selectedService) {
 
 /**
  * Uber/Bolt-style live tracking card.
- * Pure CSS/SVG — no Leaflet. Fully unmounts when closed.
+ * Uses Mapbox dark map when VITE_MAPBOX_TOKEN + coords are available.
+ * Falls back to the animated SVG arc otherwise.
  */
 function LiveRouteCard({
   patientLabel = 'Your location',
@@ -71,22 +72,151 @@ function LiveRouteCard({
   distanceKm = null,
   durationMin = null,
   etaLabel = '—',
+  origin = null,      // patient { lat, lng }
+  destination = null, // clinician { lat, lng }
+  route = null,       // optional { geometry / coordinates }
   onClose,
 }) {
+  const mapContainerRef = useRef(null)
+  const mapRef = useRef(null)
+  const [mapReady, setMapReady] = useState(false)
+
+  const token = import.meta.env.VITE_MAPBOX_TOKEN || ''
+  const hasOrigin = Number.isFinite(origin?.lat) && Number.isFinite(origin?.lng)
+  const hasDest = Number.isFinite(destination?.lat) && Number.isFinite(destination?.lng)
+
+  useEffect(() => {
+    if (!token || !hasOrigin || !mapContainerRef.current) {
+      setMapReady(false)
+      return
+    }
+
+    let cancelled = false
+    let map
+
+    ;(async () => {
+      try {
+        const [{ default: mapboxgl }] = await Promise.all([
+          import('mapbox-gl'),
+          import('mapbox-gl/dist/mapbox-gl.css'),
+        ])
+        if (cancelled || !mapContainerRef.current) return
+
+        mapboxgl.accessToken = token
+        map = new mapboxgl.Map({
+          container: mapContainerRef.current,
+          style: 'mapbox://styles/mapbox/dark-v11',
+          center: [origin.lng, origin.lat],
+          zoom: 12,
+          attributionControl: false,
+        })
+
+        map.on('load', () => {
+          if (cancelled) return
+          setMapReady(true)
+
+          // Patient marker
+          new mapboxgl.Marker({ color: '#16a34a' })
+            .setLngLat([origin.lng, origin.lat])
+            .addTo(map)
+
+          const bounds = new mapboxgl.LngLatBounds()
+          bounds.extend([origin.lng, origin.lat])
+
+          if (hasDest) {
+            // Clinician marker
+            new mapboxgl.Marker({ color: '#34d399' })
+              .setLngLat([destination.lng, destination.lat])
+              .addTo(map)
+            bounds.extend([destination.lng, destination.lat])
+
+            const lineCoords =
+              route?.geometry?.coordinates ||
+              (Array.isArray(route?.coordinates) ? route.coordinates : null) || [
+                [origin.lng, origin.lat],
+                [destination.lng, destination.lat],
+              ]
+
+            if (map.getSource('route-line')) {
+              map.removeLayer('route-line-layer')
+              map.removeSource('route-line')
+            }
+
+            map.addSource('route-line', {
+              type: 'geojson',
+              data: {
+                type: 'Feature',
+                geometry: { type: 'LineString', coordinates: lineCoords },
+              },
+            })
+
+            map.addLayer({
+              id: 'route-line-layer',
+              type: 'line',
+              source: 'route-line',
+              paint: {
+                'line-color': '#34d399',
+                'line-width': 3.5,
+                'line-dasharray': [2, 1.5],
+              },
+            })
+
+            map.fitBounds(bounds, { padding: 42, maxZoom: 14 })
+          }
+        })
+
+        map.on('error', () => {
+          if (!cancelled) setMapReady(false)
+        })
+
+        mapRef.current = map
+      } catch {
+        if (!cancelled) setMapReady(false)
+      }
+    })()
+
+    return () => {
+      cancelled = true
+      setMapReady(false)
+      mapRef.current?.remove()
+      mapRef.current = null
+    }
+  }, [
+    token,
+    hasOrigin,
+    hasDest,
+    origin?.lat,
+    origin?.lng,
+    destination?.lat,
+    destination?.lng,
+    route,
+  ])
+
   return (
     <div className="relative z-0 isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg">
+      {/* Real Mapbox canvas */}
       <div
-        className="absolute inset-0 opacity-[0.07]"
-        style={{
-          backgroundImage:
-            'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)',
-          backgroundSize: '28px 28px',
-        }}
+        ref={mapContainerRef}
+        className={`absolute inset-0 h-full w-full transition-opacity ${
+          mapReady ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
       />
 
-      <div className="relative px-4 pt-4 pb-5">
+      {/* Schematic grid fallback */}
+      {!mapReady && (
+        <div
+          className="absolute inset-0 opacity-[0.07]"
+          style={{
+            backgroundImage:
+              'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)',
+            backgroundSize: '28px 28px',
+          }}
+        />
+      )}
+
+      <div className="relative px-4 pt-4 pb-5 pointer-events-none">
         <div className="flex items-center justify-between gap-2 mb-4">
-          <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1.5">
+          <div className="inline-flex items-center gap-2 rounded-full bg-slate-950/85 backdrop-blur border border-emerald-500/30 px-3 py-1.5">
             <Navigation className="h-3.5 w-3.5 text-emerald-400" />
             <span className="text-xs font-bold text-emerald-300">
               {distanceKm != null ? `${distanceKm} km` : '—'}
@@ -98,7 +228,7 @@ function LiveRouteCard({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white transition"
+              className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white transition"
               aria-label="Close route preview"
             >
               <X className="h-4 w-4" />
@@ -107,51 +237,53 @@ function LiveRouteCard({
         </div>
 
         <div className="relative h-36 w-full mb-4">
-          <svg
-            viewBox="0 0 320 140"
-            className="h-full w-full"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
-              stroke="#10b981"
-              strokeWidth="8"
-              strokeOpacity="0.15"
-              strokeLinecap="round"
-            />
-            <path
-              d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
-              stroke="#34d399"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeDasharray="6 4"
-              className="animate-[dash_1.2s_linear_infinite]"
-            />
-            <circle cx="40" cy="110" r="10" fill="#14532d" stroke="#34d399" strokeWidth="2.5" />
-            <text x="40" y="114" textAnchor="middle" fontSize="10" fill="#fff">
-              🩺
-            </text>
-            <circle cx="280" cy="110" r="10" fill="#15803d" stroke="#fff" strokeWidth="2.5" />
-            <circle cx="280" cy="110" r="4" fill="#fff" />
-          </svg>
+          {!mapReady && (
+            <svg
+              viewBox="0 0 320 140"
+              className="h-full w-full"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
+                stroke="#10b981"
+                strokeWidth="8"
+                strokeOpacity="0.15"
+                strokeLinecap="round"
+              />
+              <path
+                d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
+                stroke="#34d399"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray="6 4"
+                className="animate-[dash_1.2s_linear_infinite]"
+              />
+              <circle cx="40" cy="110" r="10" fill="#14532d" stroke="#34d399" strokeWidth="2.5" />
+              <text x="40" y="114" textAnchor="middle" fontSize="10" fill="#fff">
+                🩺
+              </text>
+              <circle cx="280" cy="110" r="10" fill="#15803d" stroke="#fff" strokeWidth="2.5" />
+              <circle cx="280" cy="110" r="4" fill="#fff" />
+            </svg>
+          )}
 
-          <div className="absolute left-0 bottom-0 right-0 flex justify-between px-1 pointer-events-none">
-            <span className="text-[10px] font-semibold text-slate-400 truncate max-w-[120px]">
+          <div className="absolute left-0 bottom-0 right-0 flex justify-between px-1">
+            <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 truncate max-w-[140px]">
               {clinicianLabel}
             </span>
-            <span className="text-[10px] font-semibold text-slate-400 truncate max-w-[120px] text-right">
+            <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 truncate max-w-[140px] text-right">
               {patientLabel}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
+        <div className="flex items-center gap-2 rounded-xl bg-slate-950/85 backdrop-blur border border-slate-800 px-3 py-2.5">
           <span className="relative flex h-2.5 w-2.5">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
           </span>
-          <p className="text-xs font-medium text-slate-300">
+          <p className="text-xs font-medium text-slate-200">
             Live route · ETA {etaLabel}
           </p>
         </div>
@@ -852,7 +984,7 @@ export default function BookVisitTab({
           </div>
         )}
 
-        {/* Uber/Bolt-style live route card */}
+        {/* Uber/Bolt-style live route card (Mapbox + SVG fallback) */}
         {showRouteCard && selectedProfessional && (
           <LiveRouteCard
             patientLabel={bookingForm.address || 'Your location'}
@@ -860,6 +992,18 @@ export default function BookVisitTab({
             distanceKm={activeRoute?.distanceKm ?? selectedProfessional._distanceKm ?? null}
             durationMin={activeRoute?.durationMin ?? selectedProfessional._etaMin ?? null}
             etaLabel={etaLabel}
+            origin={hasCoords ? { lat, lng } : null}
+            destination={
+              originInfo
+                ? { lat: originInfo.lat, lng: originInfo.lng }
+                : selectedProfessional.latitude != null && selectedProfessional.longitude != null
+                ? {
+                    lat: Number(selectedProfessional.latitude),
+                    lng: Number(selectedProfessional.longitude),
+                  }
+                : null
+            }
+            route={activeRoute}
             onClose={() => setShowRouteCard(false)}
           />
         )}
