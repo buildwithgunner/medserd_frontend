@@ -64,7 +64,6 @@ function resolveClinicianPrice(professional, selectedService) {
 /**
  * Uber/Bolt-style live tracking card.
  * Pure CSS/SVG — no Leaflet. Fully unmounts when closed.
- * Uses isolate + z-0 so it never leaks stacking context.
  */
 function LiveRouteCard({
   patientLabel = 'Your location',
@@ -76,7 +75,6 @@ function LiveRouteCard({
 }) {
   return (
     <div className="relative z-0 isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg">
-      {/* Dark map-like background with subtle grid */}
       <div
         className="absolute inset-0 opacity-[0.07]"
         style={{
@@ -86,9 +84,7 @@ function LiveRouteCard({
         }}
       />
 
-      {/* Content */}
       <div className="relative px-4 pt-4 pb-5">
-        {/* Top row: ETA pill + close */}
         <div className="flex items-center justify-between gap-2 mb-4">
           <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1.5">
             <Navigation className="h-3.5 w-3.5 text-emerald-400" />
@@ -110,7 +106,6 @@ function LiveRouteCard({
           )}
         </div>
 
-        {/* Route visualization (SVG) */}
         <div className="relative h-36 w-full mb-4">
           <svg
             viewBox="0 0 320 140"
@@ -118,7 +113,6 @@ function LiveRouteCard({
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
           >
-            {/* Soft route glow */}
             <path
               d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
               stroke="#10b981"
@@ -126,7 +120,6 @@ function LiveRouteCard({
               strokeOpacity="0.15"
               strokeLinecap="round"
             />
-            {/* Main route line */}
             <path
               d="M40 110 C 90 110, 110 40, 160 40 C 210 40, 230 110, 280 110"
               stroke="#34d399"
@@ -135,17 +128,14 @@ function LiveRouteCard({
               strokeDasharray="6 4"
               className="animate-[dash_1.2s_linear_infinite]"
             />
-            {/* Clinician marker (start) */}
             <circle cx="40" cy="110" r="10" fill="#14532d" stroke="#34d399" strokeWidth="2.5" />
             <text x="40" y="114" textAnchor="middle" fontSize="10" fill="#fff">
               🩺
             </text>
-            {/* Patient / visit marker (end) */}
             <circle cx="280" cy="110" r="10" fill="#15803d" stroke="#fff" strokeWidth="2.5" />
             <circle cx="280" cy="110" r="4" fill="#fff" />
           </svg>
 
-          {/* Labels under the SVG */}
           <div className="absolute left-0 bottom-0 right-0 flex justify-between px-1 pointer-events-none">
             <span className="text-[10px] font-semibold text-slate-400 truncate max-w-[120px]">
               {clinicianLabel}
@@ -156,7 +146,6 @@ function LiveRouteCard({
           </div>
         </div>
 
-        {/* Bottom status strip */}
         <div className="flex items-center gap-2 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
           <span className="relative flex h-2.5 w-2.5">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
@@ -193,10 +182,15 @@ export default function BookVisitTab({
   onPayEscrow,
   payingBookingId = null,
   onCancelRequest = null,
+  /** Clinician passed from FindProfessionalsTab "Book Visit" */
+  preselectedProfessional = null,
 }) {
-  const [step, setStep] = useState('home') // 'home' | 'picker'
+  // Start on Screen 2 if a clinician was preselected
+  const [step, setStep] = useState(
+    preselectedProfessional ? 'picker' : 'home'
+  ) // 'home' | 'picker'
   const [scheduleLater, setScheduleLater] = useState(false)
-  const [showRouteCard, setShowRouteCard] = useState(false)
+  const [showRouteCard, setShowRouteCard] = useState(Boolean(preselectedProfessional))
   const [showPaymentModal, setShowPaymentModal] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('paystack')
   const [gpsCoords, setGpsCoords] = useState(null)
@@ -212,6 +206,7 @@ export default function BookVisitTab({
     new Date(Date.now() + 30 * 60 * 1000).toISOString().slice(0, 16)
   )
   const lookupSeqRef = useRef(0)
+  const appliedPreselectRef = useRef(null)
 
   // ── Requesting / fallback phase ──────────────────────────────────────────
   const [requestPhase, setRequestPhase] = useState(null)
@@ -250,6 +245,30 @@ export default function BookVisitTab({
     }
   }, [submitting])
 
+  // ── Apply preselectedProfessional → jump to Screen 2 + select clinician ─
+  useEffect(() => {
+    if (!preselectedProfessional) return
+
+    const id = String(preselectedProfessional.id ?? preselectedProfessional)
+    // Avoid re-applying the same preselect on every render
+    if (appliedPreselectRef.current === id) return
+    appliedPreselectRef.current = id
+
+    setStep('picker')
+    setShowRouteCard(true)
+    setBookingForm((prev) => ({
+      ...prev,
+      professional_id: id,
+    }))
+
+    // Seed profession filter if available so the list feels relevant
+    const role =
+      preselectedProfessional.profession ||
+      preselectedProfessional.specialization ||
+      ''
+    if (role) setProfQuery(role)
+  }, [preselectedProfessional, setBookingForm])
+
   // ── Clear selection + route card (full cleanup) ──────────────────────────
   const handleClearSelection = () => {
     setBookingForm((prev) => ({
@@ -263,6 +282,7 @@ export default function BookVisitTab({
 
   const handleBackToHome = () => {
     handleClearSelection()
+    appliedPreselectRef.current = null
     setStep('home')
   }
 
@@ -343,7 +363,6 @@ export default function BookVisitTab({
     return displayProfessional._origin || resolveProfessionalOrigin(displayProfessional)
   }, [displayProfessional])
 
-  // Fetch road route only when we have a selected clinician + coords
   useEffect(() => {
     if (!hasCoords || !originInfo || !selectedProfessional) {
       setRouteInfo(null)
@@ -394,7 +413,7 @@ export default function BookVisitTab({
     }
   }
 
-  // ── Fix 2: GPS no longer hangs ───────────────────────────────────────────
+  // ── GPS: no hang ─────────────────────────────────────────────────────────
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
       setLocLoading(false)
@@ -410,7 +429,6 @@ export default function BookVisitTab({
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        // Always clear the "Detecting…" message first
         setLocStatus(null)
         setLocLoading(false)
 
@@ -432,17 +450,17 @@ export default function BookVisitTab({
         setLocStatus({
           type: 'err',
           text:
-            err.code === 1 // PERMISSION_DENIED
+            err.code === 1
               ? 'Location permission denied. Enter your address manually.'
-              : err.code === 3 // TIMEOUT
+              : err.code === 3
               ? 'GPS timed out. Enter your address or try again.'
               : 'Could not detect GPS location. Enter your address manually.',
         })
       },
       {
-        enableHighAccuracy: false, // avoid hanging on desktop / Wi-Fi
-        timeout: 8000,             // fail fast after 8s
-        maximumAge: 60000,         // accept a recent cached fix
+        enableHighAccuracy: false,
+        timeout: 8000,
+        maximumAge: 60000,
       }
     )
   }
@@ -581,7 +599,7 @@ export default function BookVisitTab({
   const firstName = user?.name ? user.name.trim().split(/\s+/)[0] : ''
 
   // =========================================================================
-  // SCREEN 1 — HOME / QUICK ENTRY
+  // SCREEN 1 — HOME / QUICK ENTRY  (strictly only when step === 'home')
   // =========================================================================
   if (step === 'home') {
     return (
@@ -732,8 +750,7 @@ export default function BookVisitTab({
   }
 
   // =========================================================================
-  // SCREEN 2 — VISIT LOCATION & NEARBY CLINICIANS (+ PAYMENT MODAL)
-  // No react-leaflet / MapContainer — zero Leaflet pane leaks
+  // SCREEN 2 — VISIT LOCATION & NEARBY CLINICIANS  (step === 'picker')
   // =========================================================================
   return (
     <div className="mx-auto max-w-xl space-y-4">
@@ -778,7 +795,6 @@ export default function BookVisitTab({
             </button>
           </div>
 
-          {/* Profession filter row */}
           <div className="flex items-center gap-3 px-4 py-3 bg-slate-50/50">
             <Search className="h-4 w-4 shrink-0 text-slate-400" />
             <input
@@ -836,7 +852,7 @@ export default function BookVisitTab({
           </div>
         )}
 
-        {/* Uber/Bolt-style live route card — only mounts when open + clinician selected */}
+        {/* Uber/Bolt-style live route card */}
         {showRouteCard && selectedProfessional && (
           <LiveRouteCard
             patientLabel={bookingForm.address || 'Your location'}
@@ -994,7 +1010,6 @@ export default function BookVisitTab({
         </div>
       </form>
 
-      {/* Payment method modal */}
       <PaymentMethodModal
         isOpen={showPaymentModal}
         selectedMethod={paymentMethod}

@@ -59,6 +59,9 @@ export default function PatientDashboard({
   const [payingBookingId, setPayingBookingId] = useState(null)
   const [verifyingPayment, setVerifyingPayment] = useState(false)
 
+  // Preselected clinician from Find Professionals → Book Visit
+  const [preselectedProfessional, setPreselectedProfessional] = useState(null)
+
   // Filters & forms
   const [bookingFilter, setBookingFilter] = useState(() => {
     return sessionStorage.getItem('patient_booking_filter') || 'all'
@@ -131,6 +134,13 @@ export default function PatientDashboard({
       }))
     }
   }, [user])
+
+  // Clear preselect when leaving the book tab
+  useEffect(() => {
+    if (tab !== 'book') {
+      setPreselectedProfessional(null)
+    }
+  }, [tab])
 
   const triggerToast = useCallback(
     (message, type = 'success') => {
@@ -287,6 +297,7 @@ export default function PatientDashboard({
         }
         const res = await api.bookings.create(payload)
         setBookingSuccess(res.data || res)
+        setPreselectedProfessional(null) // clear after successful book
         setBookingForm((prev) => ({
           ...createInitialBookingForm(user),
           patient_name: prev.patient_name,
@@ -331,6 +342,22 @@ export default function PatientDashboard({
     if (onSectionChange) onSectionChange('landing')
     else navigate('/')
   }, [onSectionChange, navigate])
+
+  // Called from FindProfessionalsTab when user clicks "Book Visit"
+  const handleBookFromFind = useCallback((professionalOrId) => {
+    // Support both full object and plain id
+    const professional =
+      typeof professionalOrId === 'object' && professionalOrId !== null
+        ? professionalOrId
+        : { id: professionalOrId }
+
+    setPreselectedProfessional(professional)
+    setBookingForm((prev) => ({
+      ...prev,
+      professional_id: String(professional.id),
+    }))
+    setTab('book')
+  }, [])
 
   // Derived
   const unreadCount = useMemo(
@@ -636,13 +663,18 @@ export default function PatientDashboard({
                 submitting={submittingBooking}
                 bookingSuccess={bookingSuccess}
                 onSubmit={handleBookingSubmit}
-                onResetSuccess={() => setBookingSuccess(null)}
+                onResetSuccess={() => {
+                  setBookingSuccess(null)
+                  setPreselectedProfessional(null)
+                }}
                 onGoToBookings={() => {
                   setBookingSuccess(null)
+                  setPreselectedProfessional(null)
                   setTab('bookings')
                 }}
                 onPayEscrow={handlePayEscrow}
                 payingBookingId={payingBookingId}
+                preselectedProfessional={preselectedProfessional}
               />
             )}
 
@@ -675,13 +707,7 @@ export default function PatientDashboard({
                     longitude: coords.lng,
                   }))
                 }}
-                onBook={(id) => {
-                  setBookingForm((prev) => ({
-                    ...prev,
-                    professional_id: String(id),
-                  }))
-                  setTab('book')
-                }}
+                onBook={handleBookFromFind}
               />
             )}
 

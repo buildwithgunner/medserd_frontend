@@ -171,7 +171,7 @@ export default function FindProfessionalsTab({
           </div>
           <button
             type="button"
-            onClick={() => onBook(p.id)}
+            onClick={() => onBook(p)}   // ← FIXED: pass full professional object
             className="px-4 py-1.5 rounded-full text-xs font-bold bg-cw-primary text-white hover:bg-cw-primary-hover transition shadow-sm"
           >
             Book Visit
