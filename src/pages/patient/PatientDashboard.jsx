@@ -216,14 +216,49 @@ export default function PatientDashboard({
     }
   }, [loadDashboard, triggerToast])
 
+  const getPaymentIdempotencyKey = (bookingId) => {
+    const storageKey = `medserd_idem_booking_${bookingId}`
+    try {
+      const existing = sessionStorage.getItem(storageKey)
+      if (existing) return existing
+      const created =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `idem_${crypto.randomUUID()}`
+          : `idem_${bookingId}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      sessionStorage.setItem(storageKey, created)
+      return created
+    } catch {
+      return `idem_${bookingId}_${Date.now()}`
+    }
+  }
+
   // Payment
   const handlePayEscrow = useCallback(
     async (bookingId) => {
       if (!bookingId || payingBookingId) return
       setPayingBookingId(bookingId)
       try {
-        const res = await api.payment.initializeEscrow({ booking_id: bookingId })
-        const checkoutUrl = res?.data?.authorization_url || res?.authorization_url
+        const idempotencyKey = getPaymentIdempotencyKey(bookingId)
+        const res = await api.payment.initializeEscrow(
+          { booking_id: bookingId, gateway: 'paystack' },
+          idempotencyKey
+        )
+
+        const paymentStatus = res?.data?.payment_status || res?.payment_status
+        if (paymentStatus === 'paid') {
+          sessionStorage.removeItem(`medserd_idem_booking_${bookingId}`)
+          triggerToast('Payment already confirmed.')
+          await loadDashboard()
+          setPayingBookingId(null)
+          return
+        }
+
+        const checkoutUrl =
+          res?.data?.checkout_url ||
+          res?.checkout_url ||
+          res?.data?.authorization_url ||
+          res?.authorization_url
+
         if (checkoutUrl) {
           window.location.href = checkoutUrl
         } else {
@@ -235,7 +270,7 @@ export default function PatientDashboard({
         setPayingBookingId(null)
       }
     },
-    [payingBookingId, triggerToast]
+    [loadDashboard, payingBookingId, triggerToast]
   )
 
   const handleCancelBooking = useCallback(

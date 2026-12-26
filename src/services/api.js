@@ -108,11 +108,13 @@ export const api = {
       }),
   },
 
-  // ---- Payment / Escrow ----
+ 
+ // ---- Payment / Escrow ----
   payment: {
-    initializeEscrow: (body) =>
+    initializeEscrow: (body, idempotencyKey) =>
       request('/payment/initialize', {
         method: 'POST',
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
         body: JSON.stringify(body),
       }),
     verify: (body) =>
@@ -120,6 +122,8 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       }),
+    status: (reference) =>
+      request(`/payments/${encodeURIComponent(reference)}/status`),
   },
 
   // ---- Notifications ----
