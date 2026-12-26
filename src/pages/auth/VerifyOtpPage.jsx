@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { TurnstileField } from '../../components/TurnstileField.jsx'
 
 export default function VerifyOtpPage() {
   const navigate = useNavigate()
@@ -19,6 +20,9 @@ export default function VerifyOtpPage() {
     sessionStorage.getItem('pending_otp_role') ||
     'patient'
 
+  const turnstileRef = useRef(null)
+  const [turnstileToken, setTurnstileToken] = useState(null)
+
   const [otp, setOtp] = useState(['', '', '', '', '', ''])
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
@@ -28,11 +32,18 @@ export default function VerifyOtpPage() {
 
   const inputRefs = useRef([])
 
+  const hasTurnstileSiteKey = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY)
+
   const apiBase = (
     import.meta.env.VITE_API_URL ||
     import.meta.env.VITE_API_BASE ||
     'https://api.medserd.com/api/v1'
   ).replace(/\/+$/, '')
+
+  const resetTurnstile = () => {
+    setTurnstileToken(null)
+    turnstileRef.current?.reset()
+  }
 
   // Persist email/role in case user refreshes the page
   useEffect(() => {
@@ -160,6 +171,11 @@ export default function VerifyOtpPage() {
   const handleResend = async () => {
     if (resending || cooldown > 0 || !email) return
 
+    if (hasTurnstileSiteKey && !turnstileToken) {
+      setError('Please complete the CAPTCHA challenge before resending OTP.')
+      return
+    }
+
     setResending(true)
     setError('')
     setSuccess('')
@@ -171,20 +187,29 @@ export default function VerifyOtpPage() {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({
+          email,
+          turnstile_token: turnstileToken || undefined,
+        }),
       })
 
       const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
-        throw new Error(data?.message || 'Could not resend verification code.')
+        const err = new Error(data?.message || 'Could not resend verification code.')
+        err.status = res.status
+        throw err
       }
 
       setOtp(['', '', '', '', '', ''])
       setCooldown(60)
+      resetTurnstile()
       setSuccess(`A fresh 6-digit code was sent to ${email}.`)
       inputRefs.current[0]?.focus()
     } catch (err) {
+      if (err?.status === 422 || hasTurnstileSiteKey) {
+        resetTurnstile()
+      }
       setError(err?.message || 'Failed to resend code.')
     } finally {
       setResending(false)
@@ -290,12 +315,25 @@ export default function VerifyOtpPage() {
 
           {/* Resend & Navigation */}
           <div className="text-center space-y-2.5 pt-4 border-t border-cw-border text-xs text-cw-muted">
+            <div className="flex justify-center pb-1">
+              <TurnstileField
+                ref={turnstileRef}
+                onTokenChange={setTurnstileToken}
+                theme="light"
+              />
+            </div>
+
             <div>
               Didn&apos;t receive the code?{' '}
               <button
                 type="button"
                 onClick={handleResend}
-                disabled={resending || cooldown > 0 || !email}
+                disabled={
+                  resending ||
+                  cooldown > 0 ||
+                  !email ||
+                  (hasTurnstileSiteKey && !turnstileToken)
+                }
                 className="font-bold text-cw-primary hover:underline disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed"
               >
                 {resending

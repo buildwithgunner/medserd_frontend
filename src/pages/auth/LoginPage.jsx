@@ -1,6 +1,32 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { TurnstileField } from '../../components/TurnstileField.jsx'
+
+const PROGRESSIVE_THRESHOLD = 3
+const FAILED_ATTEMPTS_KEY = 'medserd_login_failed_attempts'
+
+function readStoredAttempts() {
+  try {
+    const raw = sessionStorage.getItem(FAILED_ATTEMPTS_KEY)
+    const count = Number(raw)
+    return Number.isFinite(count) && count > 0 ? count : 0
+  } catch {
+    return 0
+  }
+}
+
+function writeStoredAttempts(count) {
+  try {
+    if (count <= 0) {
+      sessionStorage.removeItem(FAILED_ATTEMPTS_KEY)
+    } else {
+      sessionStorage.setItem(FAILED_ATTEMPTS_KEY, String(count))
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export default function LoginPage() {
   const { user, login, loginWithToken } = useAuth()
@@ -12,14 +38,27 @@ export default function LoginPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const [failedAttempts, setFailedAttempts] = useState(() => readStoredAttempts())
+  const [turnstileToken, setTurnstileToken] = useState(null)
+  const turnstileRef = useRef(null)
+
+  const hasTurnstileSiteKey = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY)
+  const requireTurnstile = hasTurnstileSiteKey && failedAttempts >= PROGRESSIVE_THRESHOLD
+
   const apiBase = (
     import.meta.env.VITE_API_URL ||
     import.meta.env.VITE_API_BASE ||
     'https://api.medserd.com/api/v1'
   ).replace(/\/+$/, '')
 
+  const resetTurnstile = () => {
+    setTurnstileToken(null)
+    turnstileRef.current?.reset()
+  }
+
   useEffect(() => {
     if (user) {
+      writeStoredAttempts(0)
       navigate(`/${user.role}/dashboard`, { replace: true })
     }
   }, [user, navigate])
@@ -47,6 +86,12 @@ export default function LoginPage() {
     window.history.replaceState({}, '', '/login')
 
     loginWithToken(token)
+      .then(() => {
+        if (active) {
+          setFailedAttempts(0)
+          writeStoredAttempts(0)
+        }
+      })
       .catch((err) => {
         if (!active) return
         setError(err?.message || 'Google sign-in failed. Please try again.')
@@ -69,15 +114,30 @@ export default function LoginPage() {
     e.preventDefault()
     if (busy) return
 
+    if (requireTurnstile && !turnstileToken) {
+      setError('Please complete the CAPTCHA challenge before signing in.')
+      return
+    }
+
     setBusy(true)
     setError('')
 
     try {
-      const authenticatedUser = await login(email.trim(), password)
+      // If AuthContext.login accepts an optional 3rd arg, pass turnstileToken;
+      // otherwise backend can still read/ignore it safely until server-side check is added.
+      const authenticatedUser = await login(
+        email.trim(),
+        password,
+        requireTurnstile ? turnstileToken : undefined
+      )
 
       if (!authenticatedUser) {
         throw new Error('Login failed. Please check your credentials.')
       }
+
+      setFailedAttempts(0)
+      writeStoredAttempts(0)
+      resetTurnstile()
 
       navigate(`/${authenticatedUser.role}/dashboard`, {
         replace: true,
@@ -95,6 +155,14 @@ export default function LoginPage() {
         return
       }
 
+      const nextAttempts = failedAttempts + 1
+      setFailedAttempts(nextAttempts)
+      writeStoredAttempts(nextAttempts)
+
+      if (requireTurnstile || nextAttempts >= PROGRESSIVE_THRESHOLD) {
+        resetTurnstile()
+      }
+
       setError(
         err?.message ||
           'Invalid email or password. Please verify your credentials.'
@@ -108,9 +176,7 @@ export default function LoginPage() {
     <div className="min-h-screen w-full overflow-x-hidden bg-gradient-to-br from-[#f0fdf9] via-[#f7fee7] to-[#dcfce7] flex items-center justify-center p-4">
       {/* Card - fully fluid */}
       <div className="w-full max-w-sm sm:max-w-md bg-white rounded-2xl sm:rounded-3xl shadow-xl border border-cw-border overflow-hidden">
-        
         <div className="p-5 sm:p-7 space-y-5 sm:space-y-6">
-          
           {/* Brand Header */}
           <div className="text-center space-y-2">
             <Link to="/" className="inline-flex items-center justify-center gap-2.5 group">
@@ -255,10 +321,26 @@ export default function LoginPage() {
               </div>
             </div>
 
+            {/* Progressive Turnstile Challenge (after 3 failed attempts) */}
+            {requireTurnstile && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-[11px] font-semibold text-cw-muted text-center">
+                  Multiple failed sign-in attempts detected. Verify you&apos;re human:
+                </p>
+                <div className="flex justify-center">
+                  <TurnstileField
+                    ref={turnstileRef}
+                    onTokenChange={setTurnstileToken}
+                    theme="light"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Submit */}
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || (requireTurnstile && !turnstileToken)}
               className="w-full py-3.5 rounded-full text-sm font-bold bg-cw-primary text-white hover:bg-cw-primary-hover shadow-md hover:shadow-lg transition active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {busy ? 'Signing in…' : 'Sign In to Dashboard →'}

@@ -2,7 +2,10 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 
 const AuthContext = createContext(null)
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'https://api.medserd.com/api/v1'
+const API_BASE =
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_API_BASE ||
+  'https://api.medserd.com/api/v1'
 const TOKEN_KEY = 'cw_token'
 
 export function AuthProvider({ children }) {
@@ -51,15 +54,21 @@ export function AuthProvider({ children }) {
     [fetchCurrentUser]
   )
 
-  const login = async (email, password) => {
+  const login = async (email, password, turnstileToken) => {
+    const payload = { email, password }
+    if (turnstileToken) {
+      payload.turnstile_token = turnstileToken
+    }
+
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(payload),
     })
-    const data = await res.json()
+    const data = await res.json().catch(() => ({}))
     if (!res.ok) {
       const err = new Error(data.message || 'Invalid credentials')
+      err.status = res.status
       err.requiresVerification = Boolean(data.requires_verification)
       err.email = data.email
       throw err
@@ -76,12 +85,14 @@ export function AuthProvider({ children }) {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(payload),
     })
-    const data = await res.json()
+    const data = await res.json().catch(() => ({}))
     if (!res.ok) {
       const msg =
         data.message ||
         (data.errors ? Object.values(data.errors).flat().join(' ') : 'Registration failed')
-      throw new Error(msg)
+      const err = new Error(msg)
+      err.status = res.status
+      throw err
     }
 
     // When OTP verification is required, no token is issued yet

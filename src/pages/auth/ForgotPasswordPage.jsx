@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { API_BASE } from '../../services/api.js'
+import { TurnstileField } from '../../components/TurnstileField.jsx'
 
 export default function ForgotPasswordPage() {
   const navigate = useNavigate()
@@ -16,12 +17,21 @@ export default function ForgotPasswordPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
+  const turnstileRef = useRef(null)
+  const [turnstileToken, setTurnstileToken] = useState(null)
+
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const redirectTimerRef = useRef(null)
 
+  const hasTurnstileSiteKey = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY)
   const apiRoot = useMemo(() => API_BASE.replace(/\/+$/, ''), [])
+
+  const resetTurnstile = () => {
+    setTurnstileToken(null)
+    turnstileRef.current?.reset()
+  }
 
   useEffect(() => {
     return () => {
@@ -41,6 +51,11 @@ export default function ForgotPasswordPage() {
       return
     }
 
+    if (hasTurnstileSiteKey && !turnstileToken) {
+      setError('Please complete the CAPTCHA challenge.')
+      return
+    }
+
     setLoading(true)
     try {
       const res = await fetch(`${apiRoot}/auth/forgot-password`, {
@@ -49,11 +64,17 @@ export default function ForgotPasswordPage() {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({
+          email: email.trim(),
+          turnstile_token: turnstileToken || undefined,
+        }),
       })
 
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
+        if (res.status === 422 || hasTurnstileSiteKey) {
+          resetTurnstile()
+        }
         setError(
           data?.errors?.email?.[0] ||
             data?.message ||
@@ -62,11 +83,15 @@ export default function ForgotPasswordPage() {
         return
       }
 
+      resetTurnstile()
       setMessage(
         data?.message ||
           'If an account exists for that email, a password reset code has been sent.'
       )
     } catch {
+      if (hasTurnstileSiteKey) {
+        resetTurnstile()
+      }
       setError('Network error while requesting password reset.')
     } finally {
       setLoading(false)
@@ -184,9 +209,17 @@ export default function ForgotPasswordPage() {
               />
             </div>
 
+            <div className="flex justify-center pt-1">
+              <TurnstileField
+                ref={turnstileRef}
+                onTokenChange={setTurnstileToken}
+                theme="light"
+              />
+            </div>
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || (hasTurnstileSiteKey && !turnstileToken)}
               className="w-full rounded-full bg-cw-primary py-3.5 text-sm font-bold text-white hover:bg-cw-primary-hover transition disabled:opacity-60"
             >
               {loading ? 'Sending Code…' : 'Send Reset Code'}
@@ -286,6 +319,7 @@ export default function ForgotPasswordPage() {
             onClick={() => {
               setError('')
               setMessage('')
+              resetTurnstile()
               setMode((m) => (m === 'request' ? 'reset' : 'request'))
             }}
             className="text-cw-primary hover:underline"

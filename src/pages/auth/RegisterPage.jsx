@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { HEALTHCARE_PROFESSIONS } from '../../utils/professions.js'
+import { TurnstileField } from '../../components/TurnstileField.jsx'
 
 const API_BASE = (
   import.meta.env.VITE_API_URL ||
@@ -38,7 +39,9 @@ async function postAuth(path, body) {
     const firstFieldError = data.errors
       ? Object.values(data.errors).flat()[0]
       : null
-    throw new Error(firstFieldError || data.message || `Registration failed (${res.status}).`)
+    const err = new Error(firstFieldError || data.message || `Registration failed (${res.status}).`)
+    err.status = res.status
+    throw err
   }
   return data
 }
@@ -48,6 +51,11 @@ const PROFESSION_OPTIONS = [...HEALTHCARE_PROFESSIONS, 'Other']
 export default function RegisterPage() {
   const { user, setAuthSession } = useAuth()
   const navigate = useNavigate()
+
+  const registerTurnstileRef = useRef(null)
+  const resendTurnstileRef = useRef(null)
+  const [registerTurnstileToken, setRegisterTurnstileToken] = useState(null)
+  const [resendTurnstileToken, setResendTurnstileToken] = useState(null)
 
   const [step, setStep] = useState('form') // 'form' | 'otp'
   const [role, setRole] = useState('patient')
@@ -72,6 +80,18 @@ export default function RegisterPage() {
   const [info, setInfo] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const hasTurnstileSiteKey = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY)
+
+  const resetRegisterTurnstile = () => {
+    setRegisterTurnstileToken(null)
+    registerTurnstileRef.current?.reset()
+  }
+
+  const resetResendTurnstile = () => {
+    setResendTurnstileToken(null)
+    resendTurnstileRef.current?.reset()
+  }
 
   useEffect(() => {
     if (user && step === 'form') {
@@ -115,6 +135,11 @@ export default function RegisterPage() {
       return
     }
 
+    if (hasTurnstileSiteKey && !registerTurnstileToken) {
+      setError('Please complete the CAPTCHA challenge.')
+      return
+    }
+
     setBusy(true)
     setError('')
     setInfo('')
@@ -130,6 +155,7 @@ export default function RegisterPage() {
               password_confirmation: passwordConfirm,
               phone: phone.trim() || undefined,
               role: 'patient',
+              turnstile_token: registerTurnstileToken || undefined,
             }
           : {
               name: name.trim(),
@@ -146,6 +172,7 @@ export default function RegisterPage() {
               hourly_rate: hourlyRate ? Number(hourlyRate) : undefined,
               bio: bio.trim() || undefined,
               role: 'professional',
+              turnstile_token: registerTurnstileToken || undefined,
             }
 
       const data = await postAuth('/auth/register', payload)
@@ -154,6 +181,7 @@ export default function RegisterPage() {
         setEmail(normalizedEmail)
         setOtpCode('')
         setCooldown(60)
+        resetResendTurnstile()
         setInfo(
           data.message ||
             `We sent a 6-digit verification code to ${normalizedEmail}.`
@@ -163,6 +191,9 @@ export default function RegisterPage() {
         completeLogin(data)
       }
     } catch (err) {
+      if (err?.status === 422 || hasTurnstileSiteKey) {
+        resetRegisterTurnstile()
+      }
       setError(
         err.message || 'Registration failed. Please check your form details.'
       )
@@ -197,16 +228,26 @@ export default function RegisterPage() {
 
   const handleResendOtp = async () => {
     if (cooldown > 0 || resending) return
+    if (hasTurnstileSiteKey && !resendTurnstileToken) {
+      setError('Please complete the CAPTCHA challenge before resending OTP.')
+      return
+    }
+
     setError('')
     setInfo('')
     setResending(true)
     try {
       const data = await postAuth('/auth/email/resend-otp', {
         email: email.trim().toLowerCase(),
+        turnstile_token: resendTurnstileToken || undefined,
       })
       setInfo(data.message || 'A new verification code has been sent.')
       setCooldown(60)
+      resetResendTurnstile()
     } catch (err) {
+      if (err?.status === 422 || hasTurnstileSiteKey) {
+        resetResendTurnstile()
+      }
       setError(err.message || 'Could not resend verification code.')
     } finally {
       setResending(false)
@@ -301,6 +342,14 @@ export default function RegisterPage() {
               {busy ? 'Verifying code…' : 'Verify Email & Continue →'}
             </button>
 
+            <div className="flex justify-center pt-1">
+              <TurnstileField
+                ref={resendTurnstileRef}
+                onTokenChange={setResendTurnstileToken}
+                theme="light"
+              />
+            </div>
+
             <div className="flex items-center justify-between pt-1 text-xs">
               <button
                 type="button"
@@ -308,6 +357,7 @@ export default function RegisterPage() {
                   setStep('form')
                   setError('')
                   setInfo('')
+                  resetRegisterTurnstile()
                 }}
                 className="font-semibold text-cw-muted hover:text-cw-heading transition"
               >
@@ -317,7 +367,7 @@ export default function RegisterPage() {
               <button
                 type="button"
                 onClick={handleResendOtp}
-                disabled={cooldown > 0 || resending}
+                disabled={cooldown > 0 || resending || (hasTurnstileSiteKey && !resendTurnstileToken)}
                 className="font-bold text-cw-primary disabled:text-cw-muted hover:underline disabled:no-underline"
               >
                 {cooldown > 0
@@ -593,9 +643,17 @@ export default function RegisterPage() {
                 </div>
               </div>
 
+              <div className="flex justify-center pt-1">
+                <TurnstileField
+                  ref={registerTurnstileRef}
+                  onTokenChange={setRegisterTurnstileToken}
+                  theme="light"
+                />
+              </div>
+
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || (hasTurnstileSiteKey && !registerTurnstileToken)}
                 className="w-full py-3.5 rounded-full text-sm font-bold bg-cw-primary text-white hover:bg-cw-primary-hover shadow-md hover:shadow-lg transition transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {busy
