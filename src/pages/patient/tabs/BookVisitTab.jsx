@@ -304,7 +304,7 @@ function LiveRouteCard({
           </div>
         </div>
 
-      <div className="flex items-center gap-2 rounded-xl bg-slate-950/85 backdrop-blur border border-slate-800 px-3 py-2.5">
+        <div className="flex items-center gap-2 rounded-xl bg-slate-950/85 backdrop-blur border border-slate-800 px-3 py-2.5">
           <span className="relative flex h-2.5 w-2.5">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
@@ -478,6 +478,18 @@ export default function BookVisitTab({
   const lat = resolvedOrigin?.lat ?? null
   const lng = resolvedOrigin?.lng ?? null
   const hasCoords = isValidCoords(lat, lng)
+
+  // ── Auto-request GPS when user lands on the picker screen ───────────────
+  // This is the key change: location is requested automatically instead of
+  // only when the user clicks the GPS button.
+  useEffect(() => {
+    if (step !== 'picker') return
+    if (hasCoords) return
+    if (!navigator.geolocation) return
+    if (locLoading) return
+
+    handleUseCurrentLocation()
+  }, [step, hasCoords])
 
   const rankedProfessionals = useMemo(
     () =>
@@ -922,7 +934,7 @@ export default function BookVisitTab({
           Back
         </button>
         <span className="text-xs font-bold text-slate-500">
-          Select location &amp; clinician
+          Select location & clinician
         </span>
       </div>
 
