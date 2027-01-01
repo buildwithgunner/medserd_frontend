@@ -63,7 +63,7 @@ function resolveClinicianPrice(professional, selectedService) {
 
 /**
  * Uber/Bolt-style live tracking card adapted for medical home visits.
- * Uses Mapbox navigation-day-v1 (or VITE_MAPBOX_STYLE) when token + coords exist.
+ * Uses Mapbox streets-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
  * Falls back to the animated SVG arc otherwise.
  */
 function LiveRouteCard({
@@ -106,7 +106,8 @@ function LiveRouteCard({
         mapboxgl.accessToken = token
         map = new mapboxgl.Map({
           container: mapContainerRef.current,
-          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/navigation-day-v1',
+          // streets-v12 shows cities and place names clearly
+          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/streets-v12',
           center: [origin.lng, origin.lat],
           zoom: 12,
           attributionControl: false,
@@ -116,9 +117,35 @@ function LiveRouteCard({
           if (cancelled) return
           setMapReady(true)
 
+          // Hide only noisy layers
           ;['poi-label', 'transit-label', 'airport-label'].forEach((layerId) => {
             if (map.getLayer(layerId)) {
               map.setLayoutProperty(layerId, 'visibility', 'none')
+            }
+          })
+
+          // Force city / place labels to stay visible and readable
+          const placeLayers = [
+            'place-label',
+            'settlement-label',
+            'settlement-subdivision-label',
+            'country-label',
+            'state-label',
+          ]
+
+          placeLayers.forEach((layerId) => {
+            if (map.getLayer(layerId)) {
+              map.setLayoutProperty(layerId, 'visibility', 'visible')
+              try {
+                map.setLayoutProperty(layerId, 'text-size', [
+                  'interpolate',
+                  ['linear'],
+                  ['zoom'],
+                  10, 12,
+                  14, 16,
+                  16, 18,
+                ])
+              } catch (_) {}
             }
           })
 
@@ -183,7 +210,7 @@ function LiveRouteCard({
               },
             })
 
-            map.fitBounds(bounds, { padding: 42, maxZoom: 14 })
+            map.fitBounds(bounds, { padding: 48, maxZoom: 14 })
           }
         })
 
@@ -262,7 +289,8 @@ function LiveRouteCard({
           )}
         </div>
 
-        <div className="relative h-36 w-full mb-4">
+        {/* Taller map area */}
+        <div className="relative h-52 w-full mb-4">
           {!mapReady && (
             <svg
               viewBox="0 0 320 140"
@@ -480,8 +508,6 @@ export default function BookVisitTab({
   const hasCoords = isValidCoords(lat, lng)
 
   // ── Auto-request GPS when user lands on the picker screen ───────────────
-  // This is the key change: location is requested automatically instead of
-  // only when the user clicks the GPS button.
   useEffect(() => {
     if (step !== 'picker') return
     if (hasCoords) return
