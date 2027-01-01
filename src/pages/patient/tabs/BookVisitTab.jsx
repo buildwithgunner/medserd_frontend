@@ -63,7 +63,7 @@ function resolveClinicianPrice(professional, selectedService) {
 
 /**
  * Uber/Bolt-style live tracking card adapted for medical home visits.
- * Uses Mapbox streets-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
+ * Uses Mapbox outdoors-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
  * Falls back to the animated SVG arc otherwise.
  */
 function LiveRouteCard({
@@ -106,8 +106,8 @@ function LiveRouteCard({
         mapboxgl.accessToken = token
         map = new mapboxgl.Map({
           container: mapContainerRef.current,
-          // streets-v12 shows cities and place names clearly
-          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/streets-v12',
+          // outdoors-v12 is usually more reliable with tokens + shows streets & places well
+          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/outdoors-v12',
           center: [origin.lng, origin.lat],
           zoom: 12,
           attributionControl: false,
@@ -124,7 +124,7 @@ function LiveRouteCard({
             }
           })
 
-          // Force city / place labels to stay visible and readable
+          // Force city / place labels to stay visible
           const placeLayers = [
             'place-label',
             'settlement-label',
