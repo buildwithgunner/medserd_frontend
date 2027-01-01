@@ -63,7 +63,7 @@ function resolveClinicianPrice(professional, selectedService) {
 
 /**
  * Uber/Bolt-style live tracking card.
- * Uses Mapbox dark map when VITE_MAPBOX_TOKEN + coords are available.
+ * Uses Mapbox map when VITE_MAPBOX_TOKEN + coords are available.
  * Falls back to the animated SVG arc otherwise.
  */
 function LiveRouteCard({
@@ -105,7 +105,7 @@ function LiveRouteCard({
         mapboxgl.accessToken = token
         map = new mapboxgl.Map({
           container: mapContainerRef.current,
-          style: 'mapbox://styles/mapbox/dark-v11',
+          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/light-v11',
           center: [origin.lng, origin.lat],
           zoom: 12,
           attributionControl: false,
@@ -114,6 +114,12 @@ function LiveRouteCard({
         map.on('load', () => {
           if (cancelled) return
           setMapReady(true)
+
+          ;['poi-label', 'transit-label', 'airport-label'].forEach((layerId) => {
+            if (map.getLayer(layerId)) {
+              map.setLayoutProperty(layerId, 'visibility', 'none')
+            }
+          })
 
           // Patient marker
           new mapboxgl.Marker({ color: '#16a34a' })
@@ -137,8 +143,10 @@ function LiveRouteCard({
                 [destination.lng, destination.lat],
               ]
 
-            if (map.getSource('route-line')) {
+            if (map.getLayer('route-line-layer')) {
               map.removeLayer('route-line-layer')
+            }
+            if (map.getSource('route-line')) {
               map.removeSource('route-line')
             }
 
@@ -155,7 +163,7 @@ function LiveRouteCard({
               type: 'line',
               source: 'route-line',
               paint: {
-                'line-color': '#34d399',
+                'line-color': '#16a34a',
                 'line-width': 3.5,
                 'line-dasharray': [2, 1.5],
               },
@@ -165,8 +173,11 @@ function LiveRouteCard({
           }
         })
 
-        map.on('error', () => {
-          if (!cancelled) setMapReady(false)
+        map.on('error', (e) => {
+          if (!cancelled) {
+            console.warn('Mapbox style/tile error:', e?.error?.status, e?.error?.message)
+            setMapReady(false)
+          }
         })
 
         mapRef.current = map
@@ -177,9 +188,10 @@ function LiveRouteCard({
 
     return () => {
       cancelled = true
-      setMapReady(false)
-      mapRef.current?.remove()
-      mapRef.current = null
+      if (mapRef.current) {
+        mapRef.current.remove()
+        mapRef.current = null
+      }
     }
   }, [
     token,
