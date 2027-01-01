@@ -62,13 +62,13 @@ function resolveClinicianPrice(professional, selectedService) {
 }
 
 /**
- * Uber/Bolt-style live tracking card.
- * Uses Mapbox map when VITE_MAPBOX_TOKEN + coords are available.
+ * Uber/Bolt-style live tracking card adapted for medical home visits.
+ * Uses Mapbox navigation-day-v1 (or VITE_MAPBOX_STYLE) when token + coords exist.
  * Falls back to the animated SVG arc otherwise.
  */
 function LiveRouteCard({
-  patientLabel = 'Your location',
-  clinicianLabel = 'Clinician',
+  patientLabel = 'Patient location',
+  clinicianLabel = 'Medical practitioner',
   distanceKm = null,
   durationMin = null,
   etaLabel = '—',
@@ -84,6 +84,7 @@ function LiveRouteCard({
   const token = import.meta.env.VITE_MAPBOX_TOKEN || ''
   const hasOrigin = Number.isFinite(origin?.lat) && Number.isFinite(origin?.lng)
   const hasDest = Number.isFinite(destination?.lat) && Number.isFinite(destination?.lng)
+  const statusLabel = hasDest ? 'Practitioner en route' : 'Confirming practitioner'
 
   useEffect(() => {
     if (!token || !hasOrigin || !mapContainerRef.current) {
@@ -105,7 +106,7 @@ function LiveRouteCard({
         mapboxgl.accessToken = token
         map = new mapboxgl.Map({
           container: mapContainerRef.current,
-          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/light-v11',
+          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/navigation-day-v1',
           center: [origin.lng, origin.lat],
           zoom: 12,
           attributionControl: false,
@@ -122,7 +123,7 @@ function LiveRouteCard({
           })
 
           // Patient marker
-          new mapboxgl.Marker({ color: '#16a34a' })
+          new mapboxgl.Marker({ color: '#15803d' })
             .setLngLat([origin.lng, origin.lat])
             .addTo(map)
 
@@ -130,8 +131,8 @@ function LiveRouteCard({
           bounds.extend([origin.lng, origin.lat])
 
           if (hasDest) {
-            // Clinician marker
-            new mapboxgl.Marker({ color: '#34d399' })
+            // Medical practitioner marker
+            new mapboxgl.Marker({ color: '#059669' })
               .setLngLat([destination.lng, destination.lat])
               .addTo(map)
             bounds.extend([destination.lng, destination.lat])
@@ -143,6 +144,9 @@ function LiveRouteCard({
                 [destination.lng, destination.lat],
               ]
 
+            if (map.getLayer('route-line-casing')) {
+              map.removeLayer('route-line-casing')
+            }
             if (map.getLayer('route-line-layer')) {
               map.removeLayer('route-line-layer')
             }
@@ -159,13 +163,23 @@ function LiveRouteCard({
             })
 
             map.addLayer({
+              id: 'route-line-casing',
+              type: 'line',
+              source: 'route-line',
+              paint: {
+                'line-color': '#064e3b',
+                'line-width': 6,
+                'line-opacity': 0.35,
+              },
+            })
+
+            map.addLayer({
               id: 'route-line-layer',
               type: 'line',
               source: 'route-line',
               paint: {
-                'line-color': '#16a34a',
+                'line-color': '#10b981',
                 'line-width': 3.5,
-                'line-dasharray': [2, 1.5],
               },
             })
 
