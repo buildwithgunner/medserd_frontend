@@ -107,7 +107,7 @@ function LiveRouteCard({
         map = new mapboxgl.Map({
           container: mapContainerRef.current,
           // outdoors-v12 is usually more reliable with tokens + shows streets & places well
-          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/outdoors-v12',
+          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/streets-v12',
           center: [origin.lng, origin.lat],
           zoom: 12,
           attributionControl: false,
