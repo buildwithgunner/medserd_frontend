@@ -1110,9 +1110,9 @@ export default function BookVisitTab({
         )}
 
         {/* Uber/Bolt-style live route card (Mapbox + SVG fallback) */}
-        {showRouteCard && selectedProfessional && (
+      {showRouteCard && selectedProfessional && (
           <LiveRouteCard
-            patientLabel={bookingForm.address || 'Your location'}
+            patientLabel={bookingForm?.address || 'Your location'}
             clinicianLabel={formatProfessionalName(selectedProfessional)}
             distanceKm={activeRoute?.distanceKm ?? selectedProfessional._distanceKm ?? null}
             durationMin={activeRoute?.durationMin ?? selectedProfessional._etaMin ?? null}
