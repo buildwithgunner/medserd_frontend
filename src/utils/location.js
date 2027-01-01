@@ -2,11 +2,18 @@
 
 const DEFAULT_CARTO_API_KEY = 'cb1_5rmz_1_6ddc6a4b17d08d87800e3b08'
 
-export function getMapTileConfig() {
+const MAP_TILE_STYLES = {
+  clean: 'light_nolabels',
+  voyager: 'voyager',
+}
+
+export function getMapTileConfig(variant = 'clean') {
   const cartoKey = (import.meta.env.VITE_CARTO_API_KEY ?? DEFAULT_CARTO_API_KEY).trim()
+  const style = MAP_TILE_STYLES[variant] ?? MAP_TILE_STYLES.clean
+
   if (cartoKey) {
     return {
-      url: `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(
+      url: `https://basemaps.cartocdn.com/rastertiles/${style}/{z}/{x}/{y}.png?key=${encodeURIComponent(
         cartoKey
       )}`,
       attribution:
