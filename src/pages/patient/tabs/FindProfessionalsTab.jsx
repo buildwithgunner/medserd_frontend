@@ -63,7 +63,7 @@ function resolveClinicianPrice(professional, selectedService) {
 
 /**
  * Uber/Bolt-style live tracking card adapted for medical home visits.
- * Uses Mapbox outdoors-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
+ * Uses Mapbox streets-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
  * Falls back to the animated SVG arc otherwise.
  */
 function LiveRouteCard({
@@ -79,6 +79,7 @@ function LiveRouteCard({
 }) {
   const mapContainerRef = useRef(null)
   const mapRef = useRef(null)
+  const mapboxglRef = useRef(null)   // keep the library reference
   const markersRef = useRef([])
   const [mapReady, setMapReady] = useState(false)
 
@@ -87,7 +88,7 @@ function LiveRouteCard({
   const hasDest = Number.isFinite(destination?.lat) && Number.isFinite(destination?.lng)
   const statusLabel = hasDest ? 'Practitioner en route' : 'Confirming practitioner'
 
-  // ── 1. Create map once (only depends on token + origin) ─────────────────
+  // ── 1. Create map once ───────────────────────────────────────────────────
   useEffect(() => {
     if (!token || !hasOrigin || !mapContainerRef.current) {
       setMapReady(false)
@@ -105,12 +106,14 @@ function LiveRouteCard({
         ])
         if (cancelled || !mapContainerRef.current) return
 
+        mapboxglRef.current = mapboxgl
         mapboxgl.accessToken = token
+
         map = new mapboxgl.Map({
           container: mapContainerRef.current,
           style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/streets-v12',
           center: [origin.lng, origin.lat],
-          zoom: 12,
+          zoom: 13,
           attributionControl: false,
         })
 
@@ -118,14 +121,12 @@ function LiveRouteCard({
           if (cancelled) return
           setMapReady(true)
 
-          // Hide only noisy layers
-          ;['poi-label', 'transit-label', 'airport-label'].forEach((layerId) => {
-            if (map.getLayer(layerId)) {
-              map.setLayoutProperty(layerId, 'visibility', 'none')
-            }
+          // Hide noisy layers
+          ;['poi-label', 'transit-label', 'airport-label'].forEach((id) => {
+            if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none')
           })
 
-          // Force city / place labels to stay visible
+          // Force place labels
           const placeLayers = [
             'place-label',
             'settlement-label',
@@ -133,40 +134,42 @@ function LiveRouteCard({
             'country-label',
             'state-label',
           ]
-
-          placeLayers.forEach((layerId) => {
-            if (map.getLayer(layerId)) {
-              map.setLayoutProperty(layerId, 'visibility', 'visible')
+          placeLayers.forEach((id) => {
+            if (map.getLayer(id)) {
+              map.setLayoutProperty(id, 'visibility', 'visible')
               try {
-                map.setLayoutProperty(layerId, 'text-size', [
-                  'interpolate',
-                  ['linear'],
-                  ['zoom'],
-                  10, 12,
-                  14, 16,
-                  16, 18,
+                map.setLayoutProperty(id, 'text-size', [
+                  'interpolate', ['linear'], ['zoom'],
+                  10, 12, 14, 16, 16, 18,
                 ])
               } catch (_) {}
             }
           })
 
-          // ── Force road / street labels visible ──
-          ;['road-label', 'road-number-shield'].forEach((layerId) => {
-            if (map.getLayer(layerId)) {
-              map.setLayoutProperty(layerId, 'visibility', 'visible')
+          // Force ALL road-related labels (streets-v12 has several)
+          const roadLabelLayers = [
+            'road-label',
+            'road-number-shield',
+            'road-exit-shield',
+            'bridge-number-shield',
+            'tunnel-number-shield',
+          ]
+          roadLabelLayers.forEach((id) => {
+            if (map.getLayer(id)) {
+              map.setLayoutProperty(id, 'visibility', 'visible')
             }
           })
         })
 
         map.on('error', (e) => {
           if (!cancelled) {
-            console.warn('Mapbox style/tile error:', e?.error?.status, e?.error?.message)
-            setMapReady(false)
+            console.warn('Mapbox error:', e?.error?.status, e?.error?.message)
           }
         })
 
         mapRef.current = map
-      } catch {
+      } catch (err) {
+        console.warn('Map init failed', err)
         if (!cancelled) setMapReady(false)
       }
     })()
@@ -179,15 +182,17 @@ function LiveRouteCard({
         mapRef.current.remove()
         mapRef.current = null
       }
+      mapboxglRef.current = null
     }
   }, [token, hasOrigin, origin?.lat, origin?.lng])
 
-  // ── 2. Update markers + route whenever destination / route changes ──────
+  // ── 2. Update markers + route line ───────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapReady || !hasOrigin) return
+    const mapboxgl = mapboxglRef.current
+    if (!map || !mapReady || !mapboxgl || !hasOrigin) return
 
-    // Clear previous markers
+    // Clear old markers
     markersRef.current.forEach((m) => m.remove())
     markersRef.current = []
 
@@ -208,7 +213,7 @@ function LiveRouteCard({
       markersRef.current.push(clinicianMarker)
       bounds.extend([destination.lng, destination.lat])
 
-      // Validate coordinates before drawing the line
+      // Build valid coordinates
       const rawCoords =
         route?.geometry?.coordinates ||
         (Array.isArray(route?.coordinates) ? route.coordinates : null)
@@ -232,22 +237,28 @@ function LiveRouteCard({
               [destination.lng, destination.lat],
             ]
 
-      // Safely remove old route layers/source
+      // Remove previous route
       try {
         if (map.getLayer('route-line-casing')) map.removeLayer('route-line-casing')
         if (map.getLayer('route-line-layer')) map.removeLayer('route-line-layer')
         if (map.getSource('route-line')) map.removeSource('route-line')
       } catch (_) {}
 
+      // Add new route
       try {
         map.addSource('route-line', {
           type: 'geojson',
           data: {
             type: 'Feature',
-            geometry: { type: 'LineString', coordinates: lineCoords },
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: lineCoords,
+            },
           },
         })
 
+        // Wider dark casing
         map.addLayer({
           id: 'route-line-casing',
           type: 'line',
@@ -258,11 +269,12 @@ function LiveRouteCard({
           },
           paint: {
             'line-color': '#064e3b',
-            'line-width': 6,
-            'line-opacity': 0.35,
+            'line-width': 8,
+            'line-opacity': 0.4,
           },
         })
 
+        // Bright green main line
         map.addLayer({
           id: 'route-line-layer',
           type: 'line',
@@ -273,16 +285,16 @@ function LiveRouteCard({
           },
           paint: {
             'line-color': '#10b981',
-            'line-width': 3.5,
+            'line-width': 4.5,
+            'line-opacity': 1,
           },
         })
       } catch (err) {
-        console.warn('Failed to add route line:', err)
+        console.warn('Could not add route line:', err)
       }
 
-      map.fitBounds(bounds, { padding: 56, maxZoom: 14 })
+      map.fitBounds(bounds, { padding: 60, maxZoom: 14, duration: 800 })
     } else {
-      // No destination yet → just center on patient
       map.setCenter([origin.lng, origin.lat])
       map.setZoom(13)
     }
@@ -299,7 +311,6 @@ function LiveRouteCard({
 
   return (
     <div className="relative z-0 isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg">
-      {/* Real Mapbox canvas */}
       <div
         ref={mapContainerRef}
         className={`absolute inset-0 h-full w-full transition-opacity ${
@@ -307,7 +318,6 @@ function LiveRouteCard({
         }`}
       />
 
-      {/* Schematic grid fallback */}
       {!mapReady && (
         <div
           className="absolute inset-0 opacity-[0.07]"
@@ -341,7 +351,6 @@ function LiveRouteCard({
           )}
         </div>
 
-        {/* Taller map area */}
         <div className="relative h-52 w-full mb-4">
           {!mapReady && (
             <svg
