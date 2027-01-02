@@ -140,7 +140,7 @@ export default function AdminDispatchMap({
 
     const map = new mapboxgl.Map({
       container: containerRef.current,
-      style: 'mapbox://styles/mapbox/navigation-day-v1',
+      style: 'mapbox://styles/mapbox/streets-v12',
       center: initialCenter,
       zoom: 12,
     })

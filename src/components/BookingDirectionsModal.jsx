@@ -169,7 +169,7 @@ export default function BookingDirectionsModal({
 
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
-      style: 'mapbox://styles/mapbox/navigation-day-v1',
+      style: 'mapbox://styles/mapbox/streets-v12',
       center: [destLng, destLat],
       zoom: 15,
       pitch: 25,

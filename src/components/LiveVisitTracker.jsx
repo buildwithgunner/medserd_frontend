@@ -166,7 +166,7 @@ export default function LiveVisitTracker({
 
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
-      style: 'mapbox://styles/mapbox/navigation-day-v1',
+      style: 'mapbox://styles/mapbox/streets-v12',
       center: initialCenter,
       zoom: 15,
       pitch: 30,

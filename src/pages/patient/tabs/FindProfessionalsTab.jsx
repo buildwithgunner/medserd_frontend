@@ -12,6 +12,7 @@ export default function FindProfessionalsTab({
   profSpec = '',
   setProfSpec = () => {},
   patientCoords = null,
+  bookedProfessionalIds = new Set(),
   onSetPatientCoords = null,
   onBook = () => {},
 }) {
@@ -72,29 +73,42 @@ export default function FindProfessionalsTab({
     }
     setLocating(true)
     setLocError('')
+    const onSuccess = (pos) => {
+      setLocating(false)
+      setLocError('')
+      setShowClosestFallback(true)
+      if (onSetPatientCoords) {
+        onSetPatientCoords({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        })
+      }
+    }
+    const onFinalError = (err) => {
+      setLocating(false)
+      if (err?.code === err?.PERMISSION_DENIED) {
+        setLocError(
+          'Location permission was denied. Enable GPS in your browser settings to sort by nearest.'
+        )
+      } else {
+        setLocError('Could not access GPS. You can still browse all approved clinicians below.')
+      }
+    }
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false)
-        setLocError('')
-        setShowClosestFallback(true)
-        if (onSetPatientCoords) {
-          onSetPatientCoords({
-            lat: Number(pos.coords.latitude.toFixed(6)),
-            lng: Number(pos.coords.longitude.toFixed(6)),
-          })
-        }
-      },
+      onSuccess,
       (err) => {
-        setLocating(false)
         if (err?.code === err?.PERMISSION_DENIED) {
-          setLocError(
-            'Location permission was denied. Enable GPS in your browser settings to sort by nearest.'
-          )
-        } else {
-          setLocError('Could not access GPS. You can still browse all approved clinicians below.')
+          onFinalError(err)
+          return
         }
+        // Fallback for mobile devices where high-accuracy GPS times out or is unavailable indoors
+        navigator.geolocation.getCurrentPosition(onSuccess, onFinalError, {
+          enableHighAccuracy: false,
+          timeout: 15000,
+          maximumAge: 300000,
+        })
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
     )
   }
 
@@ -115,6 +129,9 @@ export default function FindProfessionalsTab({
 
   const renderCard = (p, { isNearbyFallback = false } = {}) => {
     const areas = p.serviceAreas || p.service_areas || []
+    const isBooked =
+      bookedProfessionalIds?.has(String(p.id)) ||
+      (p.professional_id != null && bookedProfessionalIds?.has(String(p.professional_id)))
     return (
       <div
         key={p.id}
@@ -171,10 +188,16 @@ export default function FindProfessionalsTab({
           </div>
           <button
             type="button"
-            onClick={() => onBook(p)}   // ← FIXED: pass full professional object
-            className="px-4 py-1.5 rounded-full text-xs font-bold bg-cw-primary text-white hover:bg-cw-primary-hover transition shadow-sm"
+            disabled={isBooked}
+            onClick={() => !isBooked && onBook(p)}
+            className={
+              isBooked
+                ? 'px-4 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-500 cursor-not-allowed'
+                : 'px-4 py-1.5 rounded-full text-xs font-bold bg-cw-primary text-white hover:bg-cw-primary-hover transition shadow-sm'
+            }
+            title={isBooked ? 'You already have an active booking with this professional' : undefined}
           >
-            Book Visit
+            {isBooked ? 'Booked' : 'Book Visit'}
           </button>
         </div>
       </div>

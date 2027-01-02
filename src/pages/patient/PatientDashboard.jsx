@@ -84,6 +84,19 @@ export default function PatientDashboard({
   const [gpsCoords, setGpsCoords] = useState(null)
   const [geocodedProfileCoords, setGeocodedProfileCoords] = useState(null)
 
+  const bookedProfessionalIds = useMemo(() => {
+    const inactive = new Set(['cancelled', 'canceled', 'completed', 'rejected', 'declined', 'failed'])
+    const ids = new Set()
+    for (const b of bookings || []) {
+      const status = String(b?.status || '').toLowerCase()
+      const profId = b?.professional_id ?? b?.professional?.id
+      if (profId != null && !inactive.has(status)) {
+        ids.add(String(profId))
+      }
+    }
+    return ids
+  }, [bookings])
+
   const patientOrigin = useMemo(
     () =>
       resolvePatientOrigin({
@@ -734,6 +747,7 @@ export default function PatientDashboard({
                 profSpec={profSpec}
                 setProfSpec={setProfSpec}
                 patientCoords={patientOrigin}
+                bookedProfessionalIds={bookedProfessionalIds}
                 onSetPatientCoords={(coords) => {
                   setGpsCoords(coords)
                   setBookingForm((prev) => ({
