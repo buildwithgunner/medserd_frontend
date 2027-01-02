@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { LocateFixed, MapPin, Clock, RotateCcw, Search, X } from 'lucide-react'
 import EmptyState from '../../../components/common/EmptyState.jsx'
 import { useAutoGeolocation } from '../../../hooks/useAutoGeolocation.js'
-import { dedupeProfessionals, enrichProfessionalsWithProximity } from '../../../utils/location.js'
+import { dedupeProfessionals, enrichProfessionalsWithProximity, MAX_LOCAL_DISPATCH_KM } from '../../../utils/location.js'
 import { getProfessionSuggestions, formatProfessionalName } from '../../../utils/professions.js'
 
 export default function FindProfessionalsTab({
@@ -41,12 +41,13 @@ export default function FindProfessionalsTab({
     [filteredProfessionals, patientCoords]
   )
 
-  const { primaryResults, nearbyFallbackResults, hasOutOfAreaMatch } = useMemo(() => {
+  const { primaryResults, nearbyFallbackResults, hasOutOfAreaMatch, isOutOfRegion } = useMemo(() => {
     if (!patientCoords || radiusKm === 'all') {
       return {
         primaryResults: rankedProfessionals,
         nearbyFallbackResults: [],
         hasOutOfAreaMatch: false,
+        isOutOfRegion: false,
       }
     }
 
@@ -54,20 +55,37 @@ export default function FindProfessionalsTab({
     const withoutDistance = rankedProfessionals.filter((p) => p._distanceKm === null)
 
     const inRadius = withDistance.filter((p) => p._distanceKm <= Number(radiusKm))
-    const outsideRadius = withDistance.filter((p) => p._distanceKm > Number(radiusKm))
+    const outsideRadiusLocal = withDistance.filter(
+      (p) => p._distanceKm > Number(radiusKm) && p._distanceKm <= MAX_LOCAL_DISPATCH_KM
+    )
+    const allFarAway =
+      withDistance.length > 0 &&
+      inRadius.length === 0 &&
+      outsideRadiusLocal.length === 0
 
     if (inRadius.length > 0) {
       return {
         primaryResults: [...inRadius, ...withoutDistance],
         nearbyFallbackResults: [],
         hasOutOfAreaMatch: false,
+        isOutOfRegion: false,
+      }
+    }
+
+    if (allFarAway) {
+      return {
+        primaryResults: [],
+        nearbyFallbackResults: [],
+        hasOutOfAreaMatch: false,
+        isOutOfRegion: true,
       }
     }
 
     return {
       primaryResults: [],
-      nearbyFallbackResults: outsideRadius.slice(0, 6),
-      hasOutOfAreaMatch: outsideRadius.length > 0,
+      nearbyFallbackResults: outsideRadiusLocal.slice(0, 6),
+      hasOutOfAreaMatch: outsideRadiusLocal.length > 0,
+      isOutOfRegion: false,
     }
   }, [rankedProfessionals, patientCoords, radiusKm])
 
@@ -315,6 +333,40 @@ export default function FindProfessionalsTab({
       {primaryResults.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {primaryResults.map((p) => renderCard(p))}
+        </div>
+      ) : isOutOfRegion ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-amber-950">
+                Location not set or outside Abuja &amp; Keffi
+              </p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Your detected location appears far from our current service region. Clear GPS or tap &ldquo;Search Any Distance&rdquo; to browse all approved clinicians.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onSetPatientCoords && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetPatientCoords(null)
+                    setLocError('')
+                  }}
+                  className="rounded-full border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                >
+                  Clear GPS
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setRadiusKm('all')}
+                className="rounded-full bg-cw-primary px-3.5 py-1.5 text-xs font-bold text-white hover:bg-cw-primary-hover"
+              >
+                Search Any Distance
+              </button>
+            </div>
+          </div>
         </div>
       ) : hasOutOfAreaMatch ? (
         <div className="space-y-4">
