@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { LocateFixed, MapPin, Clock, RotateCcw, Search, X } from 'lucide-react'
 import EmptyState from '../../../components/common/EmptyState.jsx'
+import { useAutoGeolocation } from '../../../hooks/useAutoGeolocation.js'
 import { dedupeProfessionals, enrichProfessionalsWithProximity } from '../../../utils/location.js'
 import { getProfessionSuggestions, formatProfessionalName } from '../../../utils/professions.js'
 
@@ -16,11 +17,20 @@ export default function FindProfessionalsTab({
   onSetPatientCoords = null,
   onBook = () => {},
 }) {
-  const [locating, setLocating] = useState(false)
-  const [locError, setLocError] = useState('')
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [radiusKm, setRadiusKm] = useState(20)
   const [showClosestFallback, setShowClosestFallback] = useState(true)
+
+  const { locating, locError, setLocError, requestLocation: handleUseLocation } =
+    useAutoGeolocation({
+      enabled: !patientCoords && Boolean(onSetPatientCoords),
+      onCoords: (coords) => {
+        setShowClosestFallback(true)
+        if (onSetPatientCoords) {
+          onSetPatientCoords(coords)
+        }
+      },
+    })
 
   const rankedProfessionals = useMemo(
     () =>
@@ -65,52 +75,6 @@ export default function FindProfessionalsTab({
     () => getProfessionSuggestions(profSearch),
     [profSearch]
   )
-
-  const handleUseLocation = () => {
-    if (!navigator.geolocation) {
-      setLocError('Geolocation is not supported in this browser.')
-      return
-    }
-    setLocating(true)
-    setLocError('')
-    const onSuccess = (pos) => {
-      setLocating(false)
-      setLocError('')
-      setShowClosestFallback(true)
-      if (onSetPatientCoords) {
-        onSetPatientCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-        })
-      }
-    }
-    const onFinalError = (err) => {
-      setLocating(false)
-      if (err?.code === err?.PERMISSION_DENIED) {
-        setLocError(
-          'Location permission was denied. Enable GPS in your browser settings to sort by nearest.'
-        )
-      } else {
-        setLocError('Could not access GPS. You can still browse all approved clinicians below.')
-      }
-    }
-    navigator.geolocation.getCurrentPosition(
-      onSuccess,
-      (err) => {
-        if (err?.code === err?.PERMISSION_DENIED) {
-          onFinalError(err)
-          return
-        }
-        // Fallback for mobile devices where high-accuracy GPS times out or is unavailable indoors
-        navigator.geolocation.getCurrentPosition(onSuccess, onFinalError, {
-          enableHighAccuracy: false,
-          timeout: 15000,
-          maximumAge: 300000,
-        })
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
-    )
-  }
 
   const cancelSearch = () => {
     setProfSearch('')

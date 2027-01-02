@@ -36,6 +36,10 @@ export function toValidNumber(val) {
   return Number.isFinite(n) ? n : null
 }
 
+export const MAX_LOCAL_DISPATCH_KM = 150
+export const DEFAULT_ABUJA_COORDS = [7.4893, 9.0579] // [lng, lat]
+export const DEFAULT_KEFFI_COORDS = [7.8736, 8.8471] // [lng, lat]
+
 export function isValidCoords(lat, lng) {
   return (
     lat !== null &&
@@ -44,8 +48,28 @@ export function isValidCoords(lat, lng) {
     Number.isFinite(lng) &&
     Math.abs(lat) <= 90 &&
     Math.abs(lng) <= 180 &&
-    !(lat === 0 && lng === 0)
+    !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001)
   )
+}
+
+export function isValidCoord(coord) {
+  if (!coord) return false
+  if (Array.isArray(coord)) {
+    const [a, b] = coord
+    return isValidCoords(toValidNumber(a), toValidNumber(b))
+  }
+  const lat = toValidNumber(coord.lat ?? coord.latitude)
+  const lng = toValidNumber(coord.lng ?? coord.longitude)
+  return isValidCoords(lat, lng)
+}
+
+export function haversineKm(a, b) {
+  const lat1 = toValidNumber(Array.isArray(a) ? a[0] : a?.lat ?? a?.latitude)
+  const lon1 = toValidNumber(Array.isArray(a) ? a[1] : a?.lng ?? a?.longitude)
+  const lat2 = toValidNumber(Array.isArray(b) ? b[0] : b?.lat ?? b?.latitude)
+  const lon2 = toValidNumber(Array.isArray(b) ? b[1] : b?.lng ?? b?.longitude)
+  if (!isValidCoords(lat1, lon1) || !isValidCoords(lat2, lon2)) return null
+  return getStraightLineKm(lat1, lon1, lat2, lon2)
 }
 
 export function extractLatLng(source) {

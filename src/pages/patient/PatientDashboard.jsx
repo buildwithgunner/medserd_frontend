@@ -749,11 +749,11 @@ export default function PatientDashboard({
                 patientCoords={patientOrigin}
                 bookedProfessionalIds={bookedProfessionalIds}
                 onSetPatientCoords={(coords) => {
-                  setGpsCoords(coords)
+                  setGpsCoords(coords || null)
                   setBookingForm((prev) => ({
                     ...prev,
-                    latitude: coords.lat,
-                    longitude: coords.lng,
+                    latitude: coords?.lat ?? null,
+                    longitude: coords?.lng ?? null,
                   }))
                 }}
                 onBook={handleBookFromFind}

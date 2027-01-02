@@ -167,6 +167,7 @@ export default function NearbyProfessionalsMap({ onSelectProfessional }) {
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
       style: 'mapbox://styles/mapbox/streets-v12',
+      projection: 'mercator',
       center: FALLBACK_CENTER,
       zoom: 13,
     })

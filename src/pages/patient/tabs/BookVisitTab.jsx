@@ -63,7 +63,7 @@ function resolveClinicianPrice(professional, selectedService) {
 
 /**
  * Uber/Bolt-style live tracking card adapted for medical home visits.
- * Uses Mapbox outdoors-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
+ * Uses Mapbox streets-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
  * Falls back to the animated SVG arc otherwise.
  */
 function LiveRouteCard({
@@ -82,8 +82,14 @@ function LiveRouteCard({
   const [mapReady, setMapReady] = useState(false)
 
   const token = import.meta.env.VITE_MAPBOX_TOKEN || ''
-  const hasOrigin = Number.isFinite(origin?.lat) && Number.isFinite(origin?.lng)
-  const hasDest = Number.isFinite(destination?.lat) && Number.isFinite(destination?.lng)
+  const hasOrigin =
+    Number.isFinite(origin?.lat) &&
+    Number.isFinite(origin?.lng) &&
+    !(Math.abs(origin.lat) < 0.0001 && Math.abs(origin.lng) < 0.0001)
+  const hasDest =
+    Number.isFinite(destination?.lat) &&
+    Number.isFinite(destination?.lng) &&
+    !(Math.abs(destination.lat) < 0.0001 && Math.abs(destination.lng) < 0.0001)
   const statusLabel = hasDest ? 'Practitioner en route' : 'Confirming practitioner'
 
   useEffect(() => {
@@ -104,12 +110,17 @@ function LiveRouteCard({
         if (cancelled || !mapContainerRef.current) return
 
         mapboxgl.accessToken = token
+        const initialCenter = hasDest
+          ? [destination.lng, destination.lat]
+          : hasOrigin
+          ? [origin.lng, origin.lat]
+          : [7.4893, 9.0579]
         map = new mapboxgl.Map({
           container: mapContainerRef.current,
-          // outdoors-v12 is usually more reliable with tokens + shows streets & places well
           style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/streets-v12',
-          center: [origin.lng, origin.lat],
-          zoom: 12,
+          projection: 'mercator',
+          center: initialCenter,
+          zoom: 13,
           attributionControl: false,
         })
 
@@ -226,7 +237,25 @@ function LiveRouteCard({
               },
             })
 
-            map.fitBounds(bounds, { padding: 56, maxZoom: 15 })
+            const approxKm = (() => {
+              const toR = (d) => (d * Math.PI) / 180
+              const dLat = toR(destination.lat - origin.lat)
+              const dLng = toR(destination.lng - origin.lng)
+              const a =
+                Math.sin(dLat / 2) ** 2 +
+                Math.cos(toR(origin.lat)) *
+                  Math.cos(toR(destination.lat)) *
+                  Math.sin(dLng / 2) ** 2
+              return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+            })()
+
+            if (Number.isFinite(approxKm) && approxKm <= 150) {
+              map.fitBounds(bounds, { padding: 60, maxZoom: 15 })
+            } else {
+              // Out of region: keep camera focused on the clinician instead of zooming out to a globe
+              map.setCenter([destination.lng, destination.lat])
+              map.setZoom(13)
+            }
           }
         })
 

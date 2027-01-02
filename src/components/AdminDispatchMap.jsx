@@ -141,6 +141,7 @@ export default function AdminDispatchMap({
     const map = new mapboxgl.Map({
       container: containerRef.current,
       style: 'mapbox://styles/mapbox/streets-v12',
+      projection: 'mercator',
       center: initialCenter,
       zoom: 12,
     })
