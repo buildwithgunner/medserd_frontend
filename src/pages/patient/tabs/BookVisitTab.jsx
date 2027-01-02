@@ -229,11 +229,22 @@ function LiveRouteCard({
         })
 
         map.on('error', (e) => {
-          if (!cancelled) {
-            console.warn('Mapbox style/tile error:', e?.error?.status, e?.error?.message)
+          if (cancelled) return
+          const status = e?.error?.status
+          if (status === 401 || status === 403) {
+            console.warn('Mapbox auth/token error:', status, e?.error?.message)
             setMapReady(false)
           }
         })
+
+        let resizeObserver = null
+        if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+          resizeObserver = new ResizeObserver(() => {
+            if (mapRef.current) mapRef.current.resize()
+          })
+          resizeObserver.observe(mapContainerRef.current)
+        }
+        map.__resizeObserver = resizeObserver
 
         mapRef.current = map
       } catch {
@@ -244,6 +255,10 @@ function LiveRouteCard({
     return () => {
       cancelled = true
       if (mapRef.current) {
+        if (mapRef.current.__resizeObserver) {
+          mapRef.current.__resizeObserver.disconnect()
+          mapRef.current.__resizeObserver = null
+        }
         mapRef.current.remove()
         mapRef.current = null
       }
@@ -585,14 +600,23 @@ export default function BookVisitTab({
       return
     }
     const controller = new AbortController()
+    // Clear stale route/ETA immediately when practitioner or patient location changes
+    setRouteInfo(null)
+    setEtaLabel('—')
 
     getRoadRoute(originInfo.lat, originInfo.lng, lat, lng, {
       signal: controller.signal,
-    }).then((res) => {
-      if (controller.signal.aborted) return
-      setRouteInfo(res)
-      setEtaLabel(formatEtaFromMinutes(res.durationMin))
     })
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setRouteInfo(res)
+        setEtaLabel(formatEtaFromMinutes(res.durationMin))
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setRouteInfo(null)
+        setEtaLabel('—')
+      })
 
     return () => {
       controller.abort()
