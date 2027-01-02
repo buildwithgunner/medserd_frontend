@@ -164,12 +164,20 @@ function LiveRouteCard({
               .addTo(map)
             bounds.extend([destination.lng, destination.lat])
 
+            // getRoadRoute returns coordinates as [lat, lng]; Mapbox expects [lng, lat].
+            const rawCoords = Array.isArray(route?.geometry?.coordinates)
+              ? route.geometry.coordinates
+              : Array.isArray(route?.coordinates) && route.coordinates.length >= 2
+              ? route.coordinates.map(([lat, lng]) => [lng, lat])
+              : null
+
             const lineCoords =
-              route?.geometry?.coordinates ||
-              (Array.isArray(route?.coordinates) ? route.coordinates : null) || [
-                [origin.lng, origin.lat],
-                [destination.lng, destination.lat],
-              ]
+              rawCoords && rawCoords.length >= 2
+                ? rawCoords
+                : [
+                    [origin.lng, origin.lat],
+                    [destination.lng, destination.lat],
+                  ]
 
             if (map.getLayer('route-line-casing')) {
               map.removeLayer('route-line-casing')
@@ -193,10 +201,14 @@ function LiveRouteCard({
               id: 'route-line-casing',
               type: 'line',
               source: 'route-line',
+              layout: {
+                'line-cap': 'round',
+                'line-join': 'round',
+              },
               paint: {
                 'line-color': '#064e3b',
-                'line-width': 6,
-                'line-opacity': 0.35,
+                'line-width': 8,
+                'line-opacity': 0.3,
               },
             })
 
@@ -204,13 +216,17 @@ function LiveRouteCard({
               id: 'route-line-layer',
               type: 'line',
               source: 'route-line',
+              layout: {
+                'line-cap': 'round',
+                'line-join': 'round',
+              },
               paint: {
                 'line-color': '#10b981',
-                'line-width': 3.5,
+                'line-width': 5,
               },
             })
 
-            map.fitBounds(bounds, { padding: 48, maxZoom: 14 })
+            map.fitBounds(bounds, { padding: 56, maxZoom: 15 })
           }
         })
 
