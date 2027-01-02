@@ -128,15 +128,12 @@ function LiveRouteCard({
           if (cancelled) return
           setMapReady(true)
 
-          // Hide only noisy layers
-          ;['poi-label', 'transit-label', 'airport-label'].forEach((layerId) => {
-            if (map.getLayer(layerId)) {
-              map.setLayoutProperty(layerId, 'visibility', 'none')
-            }
-          })
-
-          // Force city / place labels to stay visible
-          const placeLayers = [
+          // Keep all road, neighborhood, settlement, transit, and POI labels visible
+          const visibleLabelLayers = [
+            'poi-label',
+            'transit-label',
+            'airport-label',
+            'road-label',
             'place-label',
             'settlement-label',
             'settlement-subdivision-label',
@@ -144,19 +141,9 @@ function LiveRouteCard({
             'state-label',
           ]
 
-          placeLayers.forEach((layerId) => {
+          visibleLabelLayers.forEach((layerId) => {
             if (map.getLayer(layerId)) {
               map.setLayoutProperty(layerId, 'visibility', 'visible')
-              try {
-                map.setLayoutProperty(layerId, 'text-size', [
-                  'interpolate',
-                  ['linear'],
-                  ['zoom'],
-                  10, 12,
-                  14, 16,
-                  16, 18,
-                ])
-              } catch (_) {}
             }
           })
 
@@ -250,7 +237,7 @@ function LiveRouteCard({
             })()
 
             if (Number.isFinite(approxKm) && approxKm <= 150) {
-              map.fitBounds(bounds, { padding: 60, maxZoom: 15 })
+              map.fitBounds(bounds, { padding: 48, maxZoom: 16 })
             } else {
               // Out of region: keep camera focused on the clinician instead of zooming out to a globe
               map.setCenter([destination.lng, destination.lat])
