@@ -418,9 +418,9 @@ export default function BookVisitTab({
   patientOrigin = null,
   professionals = [],
   services = [],
-  bookingForm,
-  setBookingForm,
-  bookingErrors,
+  bookingForm = {},
+  setBookingForm = () => {},
+  bookingErrors = {},
   submitting,
   bookingSuccess,
   onSubmit,
@@ -550,8 +550,8 @@ export default function BookVisitTab({
   }
 
   // ── Location / ranking ───────────────────────────────────────────────────
-  const pinLat = toValidNumber(bookingForm.latitude)
-  const pinLng = toValidNumber(bookingForm.longitude)
+  const pinLat = toValidNumber(bookingForm?.latitude)
+  const pinLng = toValidNumber(bookingForm?.longitude)
   const resolvedOrigin = useMemo(
     () =>
       resolvePatientOrigin({

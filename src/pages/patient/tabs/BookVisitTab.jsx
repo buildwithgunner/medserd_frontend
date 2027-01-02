@@ -489,8 +489,8 @@ export default function BookVisitTab({
   }
 
   // ── Location / ranking ───────────────────────────────────────────────────
-  const pinLat = toValidNumber(bookingForm.latitude)
-  const pinLng = toValidNumber(bookingForm.longitude)
+  const pinLat = toValidNumber(bookingForm?.latitude)
+  const pinLng = toValidNumber(bookingForm?.longitude)
   const resolvedOrigin = useMemo(
     () =>
       resolvePatientOrigin({
