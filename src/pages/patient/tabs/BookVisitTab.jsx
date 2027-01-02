@@ -126,26 +126,8 @@ function LiveRouteCard({
 
         map.on('load', () => {
           if (cancelled) return
+          if (!map.isStyleLoaded()) return
           setMapReady(true)
-
-          // Keep all road, neighborhood, settlement, transit, and POI labels visible
-          const visibleLabelLayers = [
-            'poi-label',
-            'transit-label',
-            'airport-label',
-            'road-label',
-            'place-label',
-            'settlement-label',
-            'settlement-subdivision-label',
-            'country-label',
-            'state-label',
-          ]
-
-          visibleLabelLayers.forEach((layerId) => {
-            if (map.getLayer(layerId)) {
-              map.setLayoutProperty(layerId, 'visibility', 'visible')
-            }
-          })
 
           // Patient marker
           new mapboxgl.Marker({ color: '#15803d' })
@@ -560,9 +542,14 @@ export default function BookVisitTab({
 
   const matchingProfessionals = useMemo(() => {
     const q = profQuery.trim()
-    if (!q) return rankedProfessionals
-    return rankedProfessionals.filter((p) => matchesProfessionQuery(p, q))
-  }, [rankedProfessionals, profQuery])
+    const base = q
+      ? rankedProfessionals.filter((p) => matchesProfessionQuery(p, q))
+      : rankedProfessionals
+    if (!hasCoords) return base
+    return base
+      .filter((p) => p._distanceKm == null || p._distanceKm <= 150)
+      .sort((a, b) => (a._distanceKm ?? Infinity) - (b._distanceKm ?? Infinity))
+  }, [rankedProfessionals, profQuery, hasCoords])
 
   const suggestions = useMemo(
     () => getProfessionSuggestions(profQuery),
