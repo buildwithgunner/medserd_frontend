@@ -21,6 +21,7 @@ import {
   dedupeProfessionals,
   enrichProfessionalsWithProximity,
   formatEtaFromMinutes,
+  getMapTileConfig,
   getRoadRoute,
   isValidCoords,
   lookupStreetAddress,
@@ -62,9 +63,9 @@ function resolveClinicianPrice(professional, selectedService) {
 }
 
 /**
- * Uber/Bolt-style live tracking card adapted for medical home visits.
- * Uses Mapbox streets-v12 (or VITE_MAPBOX_STYLE) when token + coords exist.
- * Falls back to the animated SVG arc otherwise.
+ * Bolt-inspired route preview card for medical home visits.
+ * Uses Leaflet with detailed OpenStreetMap/CARTO Voyager raster tiles
+ * and real road geometry from getRoadRoute() — zero Mapbox API/token errors.
  */
 function LiveRouteCard({
   patientLabel = 'Patient location',
@@ -74,14 +75,14 @@ function LiveRouteCard({
   etaLabel = '—',
   origin = null,      // patient { lat, lng }
   destination = null, // clinician { lat, lng }
-  route = null,       // optional { geometry / coordinates }
+  route = null,       // optional { coordinates: [lat, lng][] }
   onClose,
 }) {
   const mapContainerRef = useRef(null)
   const mapRef = useRef(null)
+  const boundsRef = useRef(null)
   const [mapReady, setMapReady] = useState(false)
 
-  const token = import.meta.env.VITE_MAPBOX_TOKEN || ''
   const hasOrigin =
     Number.isFinite(origin?.lat) &&
     Number.isFinite(origin?.lng) &&
@@ -90,163 +91,142 @@ function LiveRouteCard({
     Number.isFinite(destination?.lat) &&
     Number.isFinite(destination?.lng) &&
     !(Math.abs(destination.lat) < 0.0001 && Math.abs(destination.lng) < 0.0001)
-  const statusLabel = hasDest ? 'Practitioner en route' : 'Confirming practitioner'
+  const statusLabel = hasDest ? 'Estimated journey' : 'Confirming practitioner'
+
+  const handleRecenter = () => {
+    const map = mapRef.current
+    if (!map) return
+    if (boundsRef.current) {
+      map.fitBounds(boundsRef.current, { padding: [48, 48], maxZoom: 16, animate: true })
+    } else if (hasDest) {
+      map.setView([destination.lat, destination.lng], 14, { animate: true })
+    } else if (hasOrigin) {
+      map.setView([origin.lat, origin.lng], 14, { animate: true })
+    }
+  }
 
   useEffect(() => {
-    if (!token || !hasOrigin || !mapContainerRef.current) {
+    if (!hasOrigin || !mapContainerRef.current) {
       setMapReady(false)
       return
     }
 
     let cancelled = false
-    let map
+    let resizeObserver = null
 
     ;(async () => {
       try {
-        const [{ default: mapboxgl }] = await Promise.all([
-          import('mapbox-gl'),
-          import('mapbox-gl/dist/mapbox-gl.css'),
+        const [{ default: L }] = await Promise.all([
+          import('leaflet'),
+          import('leaflet/dist/leaflet.css'),
         ])
         if (cancelled || !mapContainerRef.current) return
 
-        mapboxgl.accessToken = token
         const initialCenter = hasDest
-          ? [destination.lng, destination.lat]
-          : hasOrigin
-          ? [origin.lng, origin.lat]
-          : [7.4893, 9.0579]
-        map = new mapboxgl.Map({
-          container: mapContainerRef.current,
-          style: import.meta.env.VITE_MAPBOX_STYLE || 'mapbox://styles/mapbox/streets-v12',
-          projection: 'mercator',
+          ? [destination.lat, destination.lng]
+          : [origin.lat, origin.lng]
+
+        const map = L.map(mapContainerRef.current, {
           center: initialCenter,
           zoom: 13,
+          zoomControl: false,
           attributionControl: false,
         })
 
-        map.on('load', () => {
-          if (cancelled) return
-          if (!map.isStyleLoaded()) return
-          setMapReady(true)
+        const tileCfg = getMapTileConfig('voyager')
+        L.tileLayer(tileCfg.url, {
+          maxZoom: 19,
+          attribution: tileCfg.attribution,
+        }).addTo(map)
 
-          // Patient marker
-          new mapboxgl.Marker({ color: '#15803d' })
-            .setLngLat([origin.lng, origin.lat])
-            .addTo(map)
-
-          const bounds = new mapboxgl.LngLatBounds()
-          bounds.extend([origin.lng, origin.lat])
-
-          if (hasDest) {
-            // Medical practitioner marker
-            new mapboxgl.Marker({ color: '#059669' })
-              .setLngLat([destination.lng, destination.lat])
-              .addTo(map)
-            bounds.extend([destination.lng, destination.lat])
-
-            // getRoadRoute returns coordinates as [lat, lng]; Mapbox expects [lng, lat].
-            const rawCoords = Array.isArray(route?.geometry?.coordinates)
-              ? route.geometry.coordinates
-              : Array.isArray(route?.coordinates) && route.coordinates.length >= 2
-              ? route.coordinates.map(([lat, lng]) => [lng, lat])
-              : null
-
-            const lineCoords =
-              rawCoords && rawCoords.length >= 2
-                ? rawCoords
-                : [
-                    [origin.lng, origin.lat],
-                    [destination.lng, destination.lat],
-                  ]
-
-            if (map.getLayer('route-line-casing')) {
-              map.removeLayer('route-line-casing')
-            }
-            if (map.getLayer('route-line-layer')) {
-              map.removeLayer('route-line-layer')
-            }
-            if (map.getSource('route-line')) {
-              map.removeSource('route-line')
-            }
-
-            map.addSource('route-line', {
-              type: 'geojson',
-              data: {
-                type: 'Feature',
-                geometry: { type: 'LineString', coordinates: lineCoords },
-              },
-            })
-
-            map.addLayer({
-              id: 'route-line-casing',
-              type: 'line',
-              source: 'route-line',
-              layout: {
-                'line-cap': 'round',
-                'line-join': 'round',
-              },
-              paint: {
-                'line-color': '#064e3b',
-                'line-width': 8,
-                'line-opacity': 0.3,
-              },
-            })
-
-            map.addLayer({
-              id: 'route-line-layer',
-              type: 'line',
-              source: 'route-line',
-              layout: {
-                'line-cap': 'round',
-                'line-join': 'round',
-              },
-              paint: {
-                'line-color': '#10b981',
-                'line-width': 5,
-              },
-            })
-
-            const approxKm = (() => {
-              const toR = (d) => (d * Math.PI) / 180
-              const dLat = toR(destination.lat - origin.lat)
-              const dLng = toR(destination.lng - origin.lng)
-              const a =
-                Math.sin(dLat / 2) ** 2 +
-                Math.cos(toR(origin.lat)) *
-                  Math.cos(toR(destination.lat)) *
-                  Math.sin(dLng / 2) ** 2
-              return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-            })()
-
-            if (Number.isFinite(approxKm) && approxKm <= 150) {
-              map.fitBounds(bounds, { padding: 48, maxZoom: 16 })
-            } else {
-              // Out of region: keep camera focused on the clinician instead of zooming out to a globe
-              map.setCenter([destination.lng, destination.lat])
-              map.setZoom(13)
-            }
-          }
+        const patientIcon = L.divIcon({
+          className: '',
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+          html: `<div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
+            <span style="position:absolute;inset:0;border-radius:9999px;background:rgba(16,185,129,0.28);"></span>
+            <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#059669;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.25);"></span>
+          </div>`,
         })
 
-        map.on('error', (e) => {
-          if (cancelled) return
-          const status = e?.error?.status
-          if (status === 401 || status === 403) {
-            console.warn('Mapbox auth/token error:', status, e?.error?.message)
-            setMapReady(false)
-          }
-        })
+        L.marker([origin.lat, origin.lng], { icon: patientIcon }).addTo(map)
 
-        let resizeObserver = null
+        const latLngs = [[origin.lat, origin.lng]]
+
+        if (hasDest) {
+          const clinicianIcon = L.divIcon({
+            className: '',
+            iconSize: [36, 44],
+            iconAnchor: [18, 42],
+            html: `<div style="display:flex;flex-direction:column;align-items:center;">
+              <div style="width:34px;height:34px;border-radius:9999px;background:#059669;border:3px solid #fff;box-shadow:0 4px 10px rgba(5,150,105,0.4);display:flex;align-items:center;justify-content:center;color:#fff;font-size:15px;">🩺</div>
+              <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:9px solid #059669;margin-top:-2px;"></div>
+            </div>`,
+          })
+
+          L.marker([destination.lat, destination.lng], { icon: clinicianIcon }).addTo(map)
+          latLngs.push([destination.lat, destination.lng])
+
+          const routeCoords =
+            Array.isArray(route?.coordinates) && route.coordinates.length >= 2
+              ? route.coordinates
+              : [
+                  [origin.lat, origin.lng],
+                  [destination.lat, destination.lng],
+                ]
+
+          // Bolt-style road route: soft dark casing + vivid emerald stroke
+          L.polyline(routeCoords, {
+            color: '#064e3b',
+            weight: 9,
+            opacity: 0.25,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(map)
+
+          L.polyline(routeCoords, {
+            color: '#10b981',
+            weight: 5,
+            opacity: 0.98,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(map)
+
+          const bounds = L.latLngBounds(routeCoords)
+          bounds.extend([origin.lat, origin.lng])
+          bounds.extend([destination.lat, destination.lng])
+
+          const toR = (d) => (d * Math.PI) / 180
+          const dLat = toR(destination.lat - origin.lat)
+          const dLng = toR(destination.lng - origin.lng)
+          const a =
+            Math.sin(dLat / 2) ** 2 +
+            Math.cos(toR(origin.lat)) *
+              Math.cos(toR(destination.lat)) *
+              Math.sin(dLng / 2) ** 2
+          const approxKm = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+
+          if (Number.isFinite(approxKm) && approxKm <= 150) {
+            boundsRef.current = bounds
+            map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16 })
+          } else {
+            boundsRef.current = null
+            map.setView([destination.lat, destination.lng], 13)
+          }
+        } else {
+          boundsRef.current = null
+          map.setView([origin.lat, origin.lng], 14)
+        }
+
         if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
           resizeObserver = new ResizeObserver(() => {
-            if (mapRef.current) mapRef.current.resize()
+            if (mapRef.current) mapRef.current.invalidateSize()
           })
           resizeObserver.observe(mapContainerRef.current)
         }
-        map.__resizeObserver = resizeObserver
 
         mapRef.current = map
+        setMapReady(true)
       } catch {
         if (!cancelled) setMapReady(false)
       }
@@ -254,17 +234,16 @@ function LiveRouteCard({
 
     return () => {
       cancelled = true
+      if (resizeObserver) {
+        resizeObserver.disconnect()
+        resizeObserver = null
+      }
       if (mapRef.current) {
-        if (mapRef.current.__resizeObserver) {
-          mapRef.current.__resizeObserver.disconnect()
-          mapRef.current.__resizeObserver = null
-        }
         mapRef.current.remove()
         mapRef.current = null
       }
     }
   }, [
-    token,
     hasOrigin,
     hasDest,
     origin?.lat,
@@ -306,16 +285,28 @@ function LiveRouteCard({
               {durationMin != null ? `~${durationMin} min` : etaLabel}
             </span>
           </div>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white transition"
-              aria-label="Close route preview"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {mapReady && (
+              <button
+                type="button"
+                onClick={handleRecenter}
+                className="pointer-events-auto rounded-full bg-white/95 border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-800 shadow-sm hover:bg-white transition"
+                aria-label="Center map on route"
+              >
+                Center Map
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white transition"
+                aria-label="Close route preview"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Taller map area */}
